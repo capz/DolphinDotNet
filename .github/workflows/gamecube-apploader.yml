@@ -23,6 +23,7 @@ jobs:
     if: inputs.tunnel_origin == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    environment: ${{ inputs.secret_environment }}
     steps:
       - name: Register the Cloudflare connector
         env:
