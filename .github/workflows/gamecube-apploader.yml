@@ -1,60 +1,51 @@
-name: GameCube SDK apploader
+name: AnimalTown tunnel setup
 on:
-  push:
-    branches: [main, feat/gamecube-apploader]
-    paths: ['boot/gamecube/**', '.github/workflows/gamecube-apploader.yml', 'tests/test_apploader.py']
-  pull_request:
-    paths: ['boot/gamecube/**', '.github/workflows/gamecube-apploader.yml', 'tests/test_apploader.py']
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: animaltown-tunnel-setup
+  cancel-in-progress: false
 jobs:
-  build:
+  connector:
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - name: Check IPL image and callback invariants
-        run: python3 -m unittest discover -s tests -p test_apploader.py
-      - name: Build the redistributable boot component with the pinned SDK toolchain
-        run: |
-          docker run --rm --user "$(id -u):$(id -g)" --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/work" -w /work \
-            ghcr.io/extremscorner/libogc2@sha256:13bb658d3f18903816617223f5d7c6f776d3db3ea806aae67f8d35a7a69d4c85 \
-            make -f boot/gamecube/Makefile OUTPUT=/work/out/apploader/apploader
-      - name: Record source identity, license and hashes
-        run: |
-          cp boot/gamecube/LICENSE out/apploader/LICENSE
-          python3 - <<'PY'
-          import hashlib,json,os
-          from pathlib import Path
-          root=Path('out/apploader')
-          report={'schema':1,'repository':'capz/DolphinDotNet','commit':os.environ['GITHUB_SHA'],'toolchain':'ghcr.io/extremscorner/libogc2@sha256:13bb658d3f18903816617223f5d7c6f776d3db3ea806aae67f8d35a7a69d4c85','discOffset':0x2440,'dolOffset':0x10000,'loadAddress':0x81200000,'includesIplHeader':True,'sourceLicense':'MIT','hardwareValidated':False}
-          report['files']={p.name:{'bytes':p.stat().st_size,'sha256':hashlib.sha256(p.read_bytes()).hexdigest()} for p in sorted(root.iterdir()) if p.is_file()}
-          (root/'BUILD.json').write_text(json.dumps(report,indent=2)+'\n')
-          (root/'SHA256SUMS.txt').write_text(''.join(hashlib.sha256(p.read_bytes()).hexdigest()+'  '+p.name+'\n' for p in sorted(root.iterdir()) if p.is_file()))
-          PY
-      - uses: actions/upload-artifact@v4
-        with:
-          name: gamecube-apploader
-          path: out/apploader/*
-          if-no-files-found: error
-  publish:
-    if: github.event_name == 'push' && github.repository == 'capz/DolphinDotNet'
-    needs: build
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: gamecube-apploader
-          path: apploader
-      - name: Publish an immutable SDK boot-component prerelease
+      - name: Register the Cloudflare connector
         env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
+          TUNNEL_TOKEN: ${{ secrets.ANIMALTOWN_CLOUDFLARE_TUNNEL_TOKEN || secrets.CLOUDFLARE_TUNNEL_TOKEN || secrets.TUNNEL_TOKEN }}
         run: |
-          tag="apploader-${GITHUB_SHA:0:12}"
-          gh release create "$tag" --target "$GITHUB_SHA" --prerelease \
-            --title "GameCube SDK apploader ${GITHUB_SHA:0:12}" \
-            --notes 'Redistributable SDK boot component. Includes the complete IPL header and initialized BSS. Place apploader.img at disc offset 0x2440 with a validated DOL at 0x10000. Source, toolchain and SHA-256 identity are recorded in BUILD.json. Physical GameCube/DVD validation remains outstanding.' \
-            apploader/apploader.img apploader/apploader.elf apploader/BUILD.json apploader/SHA256SUMS.txt apploader/LICENSE
+          if [[ -z "$TUNNEL_TOKEN" ]]; then
+            echo 'The named connector secret is unavailable to this workflow.' >&2
+            exit 1
+          fi
+          docker run -d --name animaltown-named-tunnel --network host --env TUNNEL_TOKEN \
+            cloudflare/cloudflared:latest tunnel --no-autoupdate run >/dev/null
+          for attempt in {1..60}; do
+            if [[ "$(docker logs animaltown-named-tunnel 2>&1)" == *'Registered tunnel connection'* ]]; then
+              echo 'Cloudflare registered the connector. Set the public hostname origin to http://127.0.0.1:5189.' | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            if [[ "$(docker inspect --format '{{.State.Running}}' animaltown-named-tunnel)" != true ]]; then
+              break
+            fi
+            sleep 1
+          done
+          echo 'Cloudflare did not register the named connector.' >&2
+          exit 1
+      - name: Keep the connector online for route configuration
+        run: |
+          deadline=$((SECONDS + 1200))
+          while (( SECONDS < deadline )); do
+            if [[ "$(docker inspect --format '{{.State.Running}}' animaltown-named-tunnel)" != true ]]; then
+              echo 'The named connector stopped before the setup window ended.' >&2
+              exit 1
+            fi
+            sleep 5
+          done
+      - name: Stop the connector
+        if: always()
+        run: |
+          if docker container inspect animaltown-named-tunnel >/dev/null 2>&1; then
+            docker rm -f animaltown-named-tunnel >/dev/null
+          fi
