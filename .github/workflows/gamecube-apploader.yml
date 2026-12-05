@@ -1,6 +1,18 @@
 name: AnimalTown tunnel setup
 on:
   workflow_dispatch:
+    inputs:
+      secret_name:
+        description: Actions secret containing the Cloudflare connector token
+        type: string
+        default: ANIMALTOWN_CLOUDFLARE_TUNNEL_TOKEN
+      secret_environment:
+        description: Environment containing the secret, if it is environment-scoped
+        type: string
+        default: animaltown-named-tunnel-test
+      tunnel_origin:
+        description: Optional named HTTPS route for AnimalTown backend validation
+        type: string
 permissions:
   contents: read
 concurrency:
@@ -8,12 +20,14 @@ concurrency:
   cancel-in-progress: false
 jobs:
   connector:
+    if: inputs.tunnel_origin == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    environment: ${{ inputs.secret_environment }}
     steps:
       - name: Register the Cloudflare connector
         env:
-          TUNNEL_TOKEN: ${{ secrets.ANIMALTOWN_CLOUDFLARE_TUNNEL_TOKEN || secrets.CLOUDFLARE_TUNNEL_TOKEN || secrets.TUNNEL_TOKEN }}
+          TUNNEL_TOKEN: ${{ secrets[inputs.secret_name] }}
         run: |
           if [[ -z "$TUNNEL_TOKEN" ]]; then
             echo 'The named connector secret is unavailable to this workflow.' >&2
@@ -49,3 +63,36 @@ jobs:
           if docker container inspect animaltown-named-tunnel >/dev/null 2>&1; then
             docker rm -f animaltown-named-tunnel >/dev/null
           fi
+
+  backend:
+    if: inputs.tunnel_origin != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: ${{ inputs.secret_environment }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: capz/AnimalTown
+          ref: 837bf7ad22e975e20140677606b276595992e6aa
+          fetch-depth: 0
+          submodules: true
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Write test build version
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ANIMALTOWN_VERSION_BUILD_KIND: branch
+          ANIMALTOWN_VERSION_MAIN_REF: refs/remotes/origin/main
+        run: ./tools/write-version.ps1 -Refresh
+      - name: Run backend integration through the named tunnel
+        shell: pwsh
+        env:
+          TUNNEL_TOKEN: ${{ secrets[inputs.secret_name] }}
+          TEST_TUNNEL_ORIGIN: ${{ inputs.tunnel_origin }}
+        run: ./tests/server-integration.ps1 -PublicTunnel -PublicTunnelOrigin $env:TEST_TUNNEL_ORIGIN
