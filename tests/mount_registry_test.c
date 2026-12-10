@@ -22,6 +22,8 @@ static int physical_presence[7]={1,1,1,1,1,1,1};
 static int backend_calls, backend_unmounts[7];
 static bool fail_image, fail_volume;
 static bool fail_unmount;
+static bool card_present[2],remove_during_serial_read;
+static int card_native_mounts;
 bool dnd_gc_mount(int d){assert(d==3);backend_calls++;return true;}
 bool dnd_gc_mount_disc(int format){assert(format==1||format==2);backend_calls++;return true;}
 bool dnd_gc_mount_disc_image(const char *path){assert(strstr(path,"game.iso"));backend_calls++;return !fail_image;}
@@ -32,15 +34,69 @@ bool dnd_gc_mount_volume(const DndMountConfiguration *request,DndMountConfigurat
   if(!effective->filesystem)effective->filesystem=1;
   return true;
 }
-void dnd_gc_unmount(int d){backend_unmounts[d]++;}
+void dnd_gc_unmount(int d){backend_unmounts[d]++;if(d==4||d==5)card_present[d-4]=false;}
 bool dnd_gc_storage_unmount(int d){if(fail_unmount)return false;dnd_gc_unmount(d);return true;}
 int dnd_gc_storage_presence(int d){return physical_presence[d];}
 void dnd_gc_storage_invalidate(int d){(void)d;}
+bool dnd_gc_card_mount(int d,const char *game,const char *company){assert(d==4&&!strcmp(game,"TEST")&&!strcmp(company,"01"));card_native_mounts++;card_present[d-4]=true;return true;}
+bool dnd_gc_card_current(int d){return d>=4&&d<=5&&card_present[d-4];}
+int dnd_gc_card_read_serials(int d,int fields,unsigned char output[20]){
+  assert(d==4&&fields>=1&&fields<=3);memset(output,0,20);
+  if(fields&1)for(int i=0;i<12;i++)output[i]=(unsigned char)(0x80+i);
+  if(fields&2)for(int i=12;i<20;i++)output[i]=(unsigned char)(0xf0+i);
+  if(remove_during_serial_read){remove_during_serial_read=false;card_present[d-4]=false;}
+  return 0;
+}
 #endif
+static void check_card_leases(const char *root){
+#ifndef DND_GAMECUBE_STORAGE
+  char path[1024];snprintf(path,sizeof(path),"%s/mca",root);assert(!mkdir(path,0700));
+#else
+  (void)root;
+#endif
+  DndArray *serials=dnd_managed_array_new_typed(&heap,20,1,&DND_TYPE_BYTE,false);assert(serials);
+  DndString *game=text("TEST"),*company=text("01");
+  assert(dnd_card_session(4)==-1001&&dnd_card_release(4,0)==0);
+  assert(dnd_card_mount(4,game,company));int first=dnd_card_session(4);assert(first>0);
+  assert(dnd_card_validate_session(4,first)==0&&dnd_card_validate_session(5,first)==-1001);
+  assert(dnd_card_mount(4,game,company)&&dnd_card_session(4)==first);
+  assert(dnd_card_release(4,first)==0&&dnd_storage_is_mounted(4));
+  memset(serials->data,0xa5,20);
+#ifdef DND_GAMECUBE_STORAGE
+  assert(card_native_mounts==1&&dnd_card_read_serials(4,first,3,serials)==0);
+  assert(serials->data[0]==0x80&&serials->data[11]==0x8b&&serials->data[12]==0xfc&&serials->data[19]==3);
+#else
+  assert(dnd_card_read_serials(4,first,3,serials)==-2002);
+  for(int i=0;i<20;i++)assert(serials->data[i]==0xa5);
+#endif
+  assert(dnd_card_release(4,first)==0&&!dnd_storage_is_mounted(4));
+  assert(dnd_card_mount(4,game,company));int second=dnd_card_session(4);assert(second>0&&second!=first);
+  assert(dnd_card_release(4,first)==0&&dnd_card_session(4)==second);
+  assert(dnd_card_validate_session(4,first)==-1001&&dnd_card_validate_session(4,second)==0);
+  memset(serials->data,0xa5,20);assert(dnd_card_read_serials(4,first,3,serials)==-1001);
+  for(int i=0;i<20;i++)assert(serials->data[i]==0xa5);
+#ifdef DND_GAMECUBE_STORAGE
+  /* The captured lease stays releasable if physical removal happens between
+   * successful CardMount and managed CardSession capture. */
+  card_present[0]=false;assert(dnd_card_session(4)==second);
+  assert(dnd_card_validate_session(4,second)==-1001);
+  assert(dnd_card_read_serials(4,second,3,serials)==-1001);
+  assert(dnd_card_mount(4,game,company));int third=dnd_card_session(4);assert(third>0&&third!=second);
+  assert(dnd_card_release(4,second)==0&&dnd_card_session(4)==third);
+  remove_during_serial_read=true;memset(serials->data,0xa5,20);
+  assert(dnd_card_read_serials(4,third,3,serials)==-1001);
+  for(int i=0;i<20;i++)assert(serials->data[i]==0xa5);
+  assert(dnd_card_release(4,third)==0&&!dnd_storage_is_mounted(4));
+#else
+  assert(dnd_card_release(4,second)==0&&!dnd_storage_is_mounted(4));assert(!rmdir(path));
+#endif
+  assert(dnd_card_session(4)==-1001&&!dnd_exception_pending());
+}
 int main(void) {
   static unsigned char memory[256*1024];dnd_managed_heap_init(&heap,memory,sizeof(memory));
   char root[]="/tmp/dnd-registry-XXXXXX",path[1024],removed[1024];assert(mkdtemp(root));
   assert(!setenv("DND_STORAGE_ROOT",root,1));
+  check_card_leases(root);
 #ifdef DND_GAMECUBE_STORAGE
   assert(!chdir(root));assert(!mkdir("sd:",0700));strcpy(path,"sd:");strcpy(removed,"removed:");
 #else

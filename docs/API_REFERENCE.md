@@ -507,13 +507,48 @@ if (Storage.Mount(StorageDevice.SdSerialPort2)) {
 
 Native GameCube card slots with a four-character game code, two-character company code and separate named save entries. Card APIs work without SD.
 
-**API:** `MemoryCard.Mount(slot,identity)`, `ReadAllBytes(name)`, `WriteAllBytes(name,data)`, `WriteSave(name,data,options)`, `GetEntries()`, `Delete(name)`, `Dispose()`, `MemoryCardIdentity(gameCode,companyCode)`.
+**API:** `MemoryCard.Mount(slot,identity)`, `ReadAllBytes(name)`, `WriteAllBytes(name,data)`, `WriteSave(name,data,options)`, `GetEntries()`, `Delete(name)`, `ReadDeviceSerial()`, `ReadContainerSerial()`, `ReadSerials()`, `Dispose()`, `MemoryCardIdentity(gameCode,companyCode)`.
 
 ~~~csharp
 using var card = MemoryCard.Mount(StorageDevice.MemoryCardSlotA, new MemoryCardIdentity("DSNK", "01"));
 card.WriteAllBytes("Save01", new byte[] { 1, 2, 3 });
 byte[] saved = card.ReadAllBytes("Save01");
 ~~~
+
+### MemoryCardSerials / MemoryCardFlashId
+
+Both `MemoryCard` and `MemoryCardManager` expose serial reads on the application
+executor. `ReadDeviceSerial()` returns the current device's 12-byte
+`MemoryCardFlashId`; `ReadContainerSerial()` returns the formatted-card serial
+as a `ulong`. `ReadSerials()` returns an immutable snapshot with `DeviceSerial`
+and `ContainerSerial`, read from the same current card session.
+`MemoryCardIdentity` continues to mean game/company ownership, not either serial.
+
+~~~csharp
+using var card = MemoryCard.Mount(StorageDevice.MemoryCardSlotA,
+    new MemoryCardIdentity("DSNK", "01"));
+var serials = card.ReadSerials();
+string deviceHex = serials.DeviceSerial.ToString();           // 24 uppercase hex digits
+string containerHex = serials.ContainerSerial.ToString("X16"); // 16 uppercase hex digits
+bool sameDevice = serials.DeviceSerial == MemoryCardFlashId.Parse(deviceHex);
+~~~
+
+`MemoryCardFlashId` supports `ByteLength` (12), `FromBytes(source,offset=0)`,
+`CopyTo(destination,offset=0)`, `ToByteArray()`, `Parse(hex)`, `TryParse(hex,out id)`,
+value equality, `==`/`!=`, and `GetHashCode()`. Byte operations preserve native
+Flash ID byte order. Parsing accepts exactly 24 hexadecimal characters, case
+insensitive; formatting preserves leading zeros. `ToByteArray()` returns a copy.
+Container packing is `((ulong)serial1 << 32) | serial2`, using the two
+`CARD_GetSerialNo`-compatible words. Zero is a valid returned value, not a failure code.
+
+Container and combined reads require a ready formatted card. A manager with an
+established device session can read its Flash ID even when `IsReady` is false
+because the container is broken/unformatted or differently encoded. Reads never
+format or remount. Disposed, stale, unreadable and unsupported sessions throw;
+the desktop file-backed card simulation does not invent serials. A GameCube
+build in Dolphin reads the emulated card's identifiers. Snapshots remain
+historical values after removal; reported IDs do not promise global uniqueness.
+See [serial lifetime and representation](storage-runtime.md#device-and-container-serials).
 
 ### MemoryCardSaveOptions / MemoryCardEntry
 
@@ -1362,5 +1397,7 @@ For consuming these APIs through NuGet, dependency AOT constraints and diagnosti
 
 `Dolphin.Storage.MemoryCardManager`, `ManagedCardSave`, and `MemoryCardTransfer`
 provide bounded all-game listings, icon metadata and protected/verified cross-slot
-operations. See [memory-card-manager.md](memory-card-manager.md) for ownership,
+operations. Managers also expose `ReadDeviceSerial()`, `ReadContainerSerial()`
+and `ReadSerials()`; see [card serials](#memorycardserials--memorycardflashid).
+See [memory-card-manager.md](memory-card-manager.md) for ownership,
 confirmation, cancellation, snapshot and post-commit refresh semantics.

@@ -8,6 +8,7 @@ internal static class NativeStorageBindings
         ["CardManagerOpen"]=("dnd_cmgr_open","i",false),
         ["CardManagerRefresh"]=("dnd_cmgr_refresh","i",false),
         ["CardManagerStat"]=("dnd_cmgr_stat","ii",false),
+        ["CardManagerReadSerials"]=("dnd_cmgr_read_serials","iia",false),
         ["CardManagerEntry"]=("dnd_cmgr_entry","iiia",false),
         ["CardManagerIcon"]=("dnd_cmgr_icon","iiiia",false),
         ["CardManagerDelete"]=("dnd_cmgr_delete","iii",false),
@@ -303,6 +304,10 @@ internal static class NativeStorageBindings
         ["DirectoryOpen"]=("dnd_fs_dir_open","s",false),["DirectoryNext"]=("dnd_fs_dir_next","ii",true),["DirectoryClose"]=("dnd_fs_dir_close","i",false),
         ["GetCurrentDirectory"]=("dnd_fs_getcwd","",true),["SetCurrentDirectory"]=("dnd_fs_setcwd","s",false),
         ["CardMount"]=("dnd_card_mount","iss",false),["CardRead"]=("dnd_card_read","is",true),["CardWrite"]=("dnd_card_write","isa",false),
+        ["CardSession"]=("dnd_card_session","i",false),
+        ["CardValidateSession"]=("dnd_card_validate_session","ii",false),
+        ["CardRelease"]=("dnd_card_release","ii",false),
+        ["CardReadSerials"]=("dnd_card_read_serials","iiia",false),
         ["CardLength"]=("dnd_card_length","is",false),["CardWriteSave"]=("dnd_card_write_save","isassaa",false),
         ["CardBlocksIo"]=("dnd_card_blocks_io","isiiia",false),
         ["CardDelete"]=("dnd_card_delete","is",false),["CardEntries"]=("dnd_card_entries","i",true)

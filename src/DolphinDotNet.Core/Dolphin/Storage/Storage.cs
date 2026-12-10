@@ -153,15 +153,42 @@ public sealed class MemoryCardSaveOptions
 public sealed class MemoryCard : IDisposable
 {
     private readonly StorageDevice device;
+    private readonly int session;
     private bool disposed;
-    private MemoryCard(StorageDevice device){this.device=device;}
+    private MemoryCard(StorageDevice device,int session){this.device=device;this.session=session;}
     public static MemoryCard Mount(StorageDevice device,MemoryCardIdentity identity)
     {
         if(identity==null)throw new ArgumentNullException("identity");
         if(!NativeStorage.CardMount((int)device,identity.GameCode,identity.CompanyCode))throw new global::System.IO.IOException("Memory card unavailable.");
-        return new MemoryCard(device);
+        int session=0;
+        try{
+            // Capture the acquired lease even if the card was just removed.
+            // Reads validate freshness; cleanup only releases this generation.
+            session=MemoryCardManager.Check(NativeStorage.CardSession((int)device));
+            if(session==0)throw new global::System.IO.IOException("Memory card mount has no active session.");
+            return new MemoryCard(device,session);
+        }catch{if(session>0)NativeStorage.CardRelease((int)device,session);throw;}
     }
-    private void Check(){if(disposed)throw new ObjectDisposedException("MemoryCard");}
+    private void CheckDisposed(){if(disposed)throw new ObjectDisposedException("MemoryCard");}
+    private void Check(){CheckDisposed();MemoryCardManager.Check(NativeStorage.CardValidateSession((int)device,session));}
+    private byte[] ReadSerialData(int fields)
+    {
+        CheckDisposed();
+        if(!Dolphin.Threading.Tasks.Scheduler.IsApplicationThread)throw new InvalidOperationException("Read memory card serials on the application executor.");
+        Check();
+        var bytes=new byte[MemoryCardSerials.NativeBytes];
+        MemoryCardManager.Check(NativeStorage.CardReadSerials((int)device,session,fields,bytes));
+        return bytes;
+    }
+    /// <summary>Read the twelve-byte device flash ID from this mounted card.
+    /// Requires the application executor; unsupported host backends throw.</summary>
+    public MemoryCardFlashId ReadDeviceSerial()=>MemoryCardFlashId.FromBytes(ReadSerialData(1));
+    /// <summary>Read the formatted-container serial. This is separate from
+    /// the device flash ID and can change when the card is formatted.</summary>
+    public ulong ReadContainerSerial()=>MemoryCardSerials.ContainerFromNative(ReadSerialData(2));
+    /// <summary>Read both serials from the same mounted-card session.
+    /// A removed or replaced card invalidates this handle.</summary>
+    public MemoryCardSerials ReadSerials()=>MemoryCardSerials.FromNative(ReadSerialData(3));
     internal void CheckRecordOwner()=>Check();
     public byte[] ReadAllBytes(string name){Check();return NativeStorage.CardRead((int)device,name);}
     public MemoryCardBlocks OpenRecordBlocks(string name,int blocks,MemoryCardSaveOptions options,int identity)
@@ -181,5 +208,5 @@ public sealed class MemoryCard : IDisposable
         for(var i=0;i<names.Length;i++)entries[i]=new MemoryCardEntry(names[i],NativeStorage.CardLength((int)device,names[i]));
         return entries;
     }
-    public void Dispose(){if(!disposed){NativeStorage.Unmount((int)device);disposed=true;}}
+    public void Dispose(){if(!disposed){disposed=true;NativeStorage.CardRelease((int)device,session);}}
 }

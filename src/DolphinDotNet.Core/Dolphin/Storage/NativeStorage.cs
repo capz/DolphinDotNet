@@ -6,6 +6,7 @@ internal static class NativeStorage
     internal static int CardManagerOpen(int slot)=>throw new NotSupportedException("AOT intrinsic");
     internal static int CardManagerRefresh(int token)=>throw new NotSupportedException("AOT intrinsic");
     internal static int CardManagerStat(int token,int field)=>throw new NotSupportedException("AOT intrinsic");
+    internal static int CardManagerReadSerials(int token,int fields,byte[] output)=>throw Unsupported();
     internal static int CardManagerEntry(int token,int revision,int index,byte[] metadata)=>throw new NotSupportedException("AOT intrinsic");
     internal static int CardManagerIcon(int token,int revision,int index,int frame,byte[] rgba)=>throw new NotSupportedException("AOT intrinsic");
     internal static int CardManagerDelete(int token,int revision,int index)=>throw new NotSupportedException("AOT intrinsic");
@@ -69,6 +70,10 @@ internal static class NativeStorage
     internal static string GetCurrentDirectory()=>throw Unsupported();
     internal static void SetCurrentDirectory(string path)=>throw Unsupported();
     internal static bool CardMount(int device,string gameCode,string companyCode)=>throw Unsupported();
+    internal static int CardSession(int device)=>throw Unsupported();
+    internal static int CardValidateSession(int device,int session)=>throw Unsupported();
+    internal static int CardRelease(int device,int session)=>throw Unsupported();
+    internal static int CardReadSerials(int device,int session,int fields,byte[] output)=>throw Unsupported();
     internal static byte[] CardRead(int device,string name)=>throw Unsupported();
     internal static int CardBlocksIo(int device,string name,int operation,int block,int identity,byte[] data)=>throw Unsupported();
     internal static void CardWrite(int device,string name,byte[] data)=>throw Unsupported();

@@ -479,6 +479,87 @@ Replacement, including physical allocation resizing, first writes and verifies a
 
 The journal is reserved and never appears as a logical save. Replacement needs enough free space and an extra directory entry to stage the new save while retaining the old allocation. Full/removable media can prevent completion; the journal remains for retry. Formatting and general corrupted-save repair are outside this API.
 
+### Device and container serials
+
+Serials are metadata of the current card device and formatted card container,
+independent of a game's save contents. `MemoryCardIdentity(gameCode,companyCode)`
+still selects game ownership; it is not a device or container serial.
+
+Both `MemoryCard` and `MemoryCardManager` provide:
+
+| Method | Result | Readiness |
+| --- | --- | --- |
+| `ReadDeviceSerial()` | `MemoryCardFlashId`, preserving all 12 Flash ID bytes | A current card session whose device initialization succeeded |
+| `ReadContainerSerial()` | `ulong`, containing both `CARD_GetSerialNo`-compatible words | A ready formatted card |
+| `ReadSerials()` | Immutable `MemoryCardSerials` with `DeviceSerial` and `ContainerSerial` | A ready formatted card; both values belong to the same current session |
+
+Call reads on the application executor. They use the handle's existing card
+session, without formatting, remounting or changing its game/company scope.
+
+```csharp
+using var card = MemoryCard.Mount(StorageDevice.MemoryCardSlotA,
+    new MemoryCardIdentity("DDNT", "01"));
+MemoryCardSerials serials = card.ReadSerials();
+string deviceHex = serials.DeviceSerial.ToString();
+string containerHex = serials.ContainerSerial.ToString("X16");
+```
+
+`MemoryCardFlashId` is an immutable value type with content equality and
+`==`/`!=` operators. `FromBytes(source,offset)` and `CopyTo(destination,offset)`
+preserve the original 12-byte order; `ToByteArray()` returns an independent copy.
+`ToString()` produces exactly 24 uppercase hexadecimal characters, including
+leading zeros. `Parse`/`TryParse` accept exactly 24 hexadecimal characters in
+either case, without separators or a `0x` prefix. `Parse` throws on malformed
+input; `TryParse` returns false. Store the bytes or this text representation,
+not `GetHashCode()`.
+
+The container serial uses the fixed numeric mapping
+`((ulong)serial1 << 32) | serial2`. Its `"X16"` representation therefore contains
+the first compatible word followed by the second, regardless of host endianness.
+All bits are preserved, including zero-valued identifiers; read errors never
+return a fabricated zero serial.
+
+The game-scoped `MemoryCard` path requires a successful mount. A manager can
+retain a device session for an unformatted/broken or differently encoded card;
+in that state `ReadDeviceSerial()` can succeed while container reads remain
+unavailable:
+
+```csharp
+using var manager = MemoryCardManager.Open(StorageDevice.MemoryCardSlotA);
+MemoryCardFlashId device = manager.ReadDeviceSerial();
+if (manager.IsReady)
+{
+    ulong container = manager.ReadContainerSerial();
+}
+```
+
+Disposed handles throw `ObjectDisposedException`; invalidated card sessions or
+incorrect executor use throw `InvalidOperationException`. An unreadable card,
+unready container or failed native read throws `IOException`. Unsupported
+backends throw `PlatformNotSupportedException`. The native reader validates the
+session before and after the snapshot, so removal cannot successfully return a
+pair from different card sessions. Disposing an old game-scoped handle does not
+release a replacement card's mount.
+
+The device serial comes from the Flash ID established by the current libogc
+card initialization. The slot's SRAM cache is read only within that valid
+session; decoding an image's header is not a substitute for reading the current
+device. The container serial uses the `CARD_GetSerialNo`-compatible XOR of the
+first 32 mounted-header bytes. This also supports libogc2 builds that do not
+export the function itself.
+
+Ordinary saves and moving a card between slots do not alter its serials.
+Formatting normally changes the container serial; the next read observes it,
+while already returned snapshots remain historical values. Copying an individual
+save retains the destination card's serials; copying a complete virtual card
+image also copies its container identity. Reported Flash IDs are not guaranteed
+globally unique across unofficial or emulated cards.
+
+A GameCube build running under Dolphin reads the emulated card's identifiers.
+The desktop file-backed card simulation supports ordinary save operations but
+does not provide hardware serials and throws `PlatformNotSupportedException`
+for these reads. It never derives an ID from a directory path, slot or save data.
+
 ## Cooperative async
 
 See [async runtime and namespace rules](async-runtime.md) for the exact Task subset and a complete pump-driven networking example. Use `System.IO`/`System.Threading.Tasks` for supported standard calls and an alias for `Dolphin.Threading.Tasks.Scheduler`.

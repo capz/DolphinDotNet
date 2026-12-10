@@ -23,8 +23,27 @@
 
 static const char *names[] = {"carda", "cardb", "sd", "dvd", "mca", "mcb", "gcloader"};
 static void *workareas[2];
+static volatile bool card_removed[2];
 static char games[2][5], companies[2][3];
 static bool card_initialized;
+#include "dnd_card_serials.inc"
+static void card_detached(s32 slot,s32 result) {
+  (void)result;
+  if(slot>=0&&slot<2)card_removed[slot]=true;
+}
+bool dnd_gc_card_current(int device) {
+  int slot=device-4;
+  if(slot<0||slot>1||!workareas[slot]||card_removed[slot])return false;
+  s32 size=0,sector=0;
+  int rc=CARD_ProbeEx(slot,&size,&sector);
+  if(rc==CARD_ERROR_NOCARD||rc==CARD_ERROR_WRONGDEVICE)card_removed[slot]=true;
+  return !card_removed[slot];
+}
+int dnd_gc_card_read_serials(int device,int fields,unsigned char output[20]) {
+  int slot=device-4;
+  if(slot<0||slot>1||!dnd_gc_card_current(device))return -1001;
+  return card_serial_snapshot(slot,workareas[slot],fields,&card_removed[slot],output);
+}
 /* Retain the mounted cache-layer device and partition offset, so extent
  * inspection sees the same filesystem state as the devoptab writer. */
 static DvmDisc *mounted_discs[7];
@@ -192,6 +211,7 @@ bool dnd_gc_storage_unmount(int device) {
   }
   if (device >= 4 && device < 6) {
     int slot = device - 4;
+    card_removed[slot] = true;
     CARD_Unmount(slot);
     free(workareas[slot]);
     workareas[slot] = NULL;
@@ -215,14 +235,18 @@ bool dnd_gc_card_mount(int device, const char *game, const char *company) {
   void *area = memalign(32, CARD_WORKAREA);
   if (!area)
     return false;
-  if (CARD_Mount(slot, area, NULL) < 0) {
+  card_removed[slot]=false;
+  if (CARD_Mount(slot, area, card_detached) < 0 || card_removed[slot]) {
+    card_removed[slot]=true;
+    CARD_Unmount(slot);
     free(area);
     return false;
   }
   workareas[slot] = area;
   strcpy(games[slot], game);
   strcpy(companies[slot], company);
-  if (dnd_gc_card_recover(device) < 0) {
+  if (dnd_gc_card_recover(device) < 0 || card_removed[slot]) {
+    card_removed[slot]=true;
     CARD_Unmount(slot);
     free(area);
     workareas[slot] = NULL;
