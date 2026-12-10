@@ -226,6 +226,8 @@ internal static class ValueCBackend
             b.AppendLine($"  DndObject **gc_slots[{roots.Count}] = {{ {string.Join(", ",roots)} }};");
             b.AppendLine($"  DndGcFrame gc_frame; dnd_gc_frame_push(&gc_frame, gc_slots, {roots.Count});");
         }
+        var deadReferences=roots.Count>0 && sourceLocations is null
+            ?ReferenceLiveness.Analyze(method):null;
         if(method.ExceptionRegions.Count>0)
         {
             b.AppendLine("  volatile int32_t dnd_eh_site = -1; volatile int32_t dnd_eh_unwind_finally_length = -1; volatile int dnd_eh_active = 1; DndEhFrame dnd_eh_frame; (void)dnd_eh_unwind_finally_length;");
@@ -555,6 +557,8 @@ internal static class ValueCBackend
                     case ValueIrReadButtonsDown x:b.AppendLine($"  dnd_async_require_application_thread(); dnd_input_poll(); {{ const DndGamePad *pad=dnd_input_gamepad((unsigned)v{x.Port.Id}); v{x.Result.Id}=pad?(intptr_t)pad->down:0; }}");break;
                     case ValueIrPhi: break; // Assigned on predecessor edges.
                 }
+                if(deadReferences is not null && deadReferences.TryGetValue(i,out var dead))
+                    foreach(var slot in dead)b.AppendLine($"  {slot} = 0; /* dead GC root */");
             }
             if (sourceLocations is not null)
                 EmitLineDirective(b, sourceLocations, block.Terminator?.CilOffset ?? -1);
@@ -722,7 +726,7 @@ internal static class ValueCBackend
     private static MethodModel? TypeInitializer(string type,CompilationModel model)=>model.Methods.Values.FirstOrDefault(m=>m.Key.TypeName==type&&m.Key.Name==".cctor");
     private static bool HasTypeInitializer(string type,CompilationModel model)=>TypeInitializer(type,model) is not null;
     private static string EnsureSymbol(string type)=>"dnd_ensure_"+Id(type);
-    private static IReadOnlyList<MethodModel> VirtualSlots(string type,CompilationModel model,HashSet<MethodKey> compiled)
+    internal static IReadOnlyList<MethodModel> VirtualSlots(string type,CompilationModel model,HashSet<MethodKey> compiled)
     {
         var result=new List<MethodModel>();
         if(model.Types.TryGetValue(type,out var tm)&&tm.BaseType is { } parent&&model.Types.ContainsKey(parent))result.AddRange(VirtualSlots(parent,model,compiled));
@@ -733,13 +737,13 @@ internal static class ValueCBackend
         }
         return result;
     }
-    private static IReadOnlyList<string> InterfaceClosure(string type,CompilationModel model)
+    internal static IReadOnlyList<string> InterfaceClosure(string type,CompilationModel model)
     {
         var result=new List<string>();var seen=new HashSet<string>();
         void Add(string current){if(!model.Types.TryGetValue(current,out var tm))return;foreach(var iface in tm.Interfaces??Array.Empty<string>())if(seen.Add(iface)){result.Add(iface);Add(iface);}if(tm.BaseType is { } parent)Add(parent);}
         Add(type);return result;
     }
-    private static IReadOnlyList<MethodModel> InterfaceImplementations(string type,string iface,CompilationModel model,HashSet<MethodKey> compiled)
+    internal static IReadOnlyList<MethodModel> InterfaceImplementations(string type,string iface,CompilationModel model,HashSet<MethodKey> compiled)
     {
         var methods=model.Methods.Values.Where(m=>m.Key.TypeName==iface&&m.IsVirtual&&!m.Key.Signature.Contains("|contract:",StringComparison.Ordinal)).OrderBy(m=>m.Handle.GetHashCode()).ToArray();
         var result=new List<MethodModel>();
@@ -748,7 +752,8 @@ internal static class ValueCBackend
             MethodModel? implementation=null;var current=type;
             while(model.Types.ContainsKey(current))
             {
-                var candidates=model.Methods.Values.Where(m=>m.Key.TypeName==current&&!m.IsAbstract&&compiled.Contains(m.Key)&&m.ParameterCount==contract.ParameterCount);
+                var candidates=model.Methods.Values.Where(m=>m.Key.TypeName==current&&!m.IsAbstract&&compiled.Contains(m.Key)&&m.ParameterCount==contract.ParameterCount)
+                    .OrderByDescending(m=>MethodSignatureIdentity.Matches(contract,m,model,false)).ThenByDescending(m=>m.IsVirtual);
                 implementation=candidates.FirstOrDefault(m=>m.ExplicitContracts?.Any(c=>c.Interface==iface&&c.Method==contract.Key.Name)==true)
                     ??candidates.FirstOrDefault(m=>m.Key.Name==iface+"."+contract.Key.Name)
                     ??candidates.FirstOrDefault(m=>m.Key.Name==contract.Key.Name);

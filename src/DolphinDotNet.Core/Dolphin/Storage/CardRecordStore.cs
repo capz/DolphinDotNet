@@ -134,9 +134,10 @@ public sealed class CardRecordStore
                 }
                 Array.Copy(bytes,0,packed,offset,bytes.Length);storage.Write(page,packed);storage.Read(page,scratch);Match(packed,scratch);
             }else{
+                var verified=new byte[BlockBytes];
                 int done=0;for(int p=0;p<pages;p++){
                     Array.Clear(scratch,0,BlockBytes);int n=Math.Min(bytes.Length-done,BlockBytes);Array.Copy(bytes,done,scratch,0,n);
-                    storage.Write(page+p,scratch);var verified=new byte[BlockBytes];storage.Read(page+p,verified);Match(scratch,verified);done+=n;
+                    storage.Write(page+p,scratch);storage.Read(page+p,verified);Match(scratch,verified);done+=n;
                 }
             }
             int target=At(index);Array.Clear(next,target,Stride);for(int i=0;i<name.Length;i++)next[target+i]=(byte)name[i];

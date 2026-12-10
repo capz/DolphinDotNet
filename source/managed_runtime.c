@@ -72,6 +72,8 @@ typedef struct DndHeapBlock {
     uint8_t marked;
     uint8_t free;
     uint16_t reserved;
+    /* Physical blocks are contiguous. This link belongs to the free list
+       while free, and to the mark worklist while allocated and discovered. */
     struct DndHeapBlock *next;
 } DndHeapBlock;
 
@@ -133,6 +135,10 @@ void dnd_context_resume(DndExecutionContext *context) {
 static size_t align8(size_t n) { return (n + 7u) & ~(size_t)7u; }
 static size_t block_header_size(void) { return align8(sizeof(DndHeapBlock)); }
 static DndHeapBlock *first_block(DndManagedHeap *heap) { return (DndHeapBlock *)heap->blocks; }
+static DndHeapBlock *next_block(DndManagedHeap *heap, DndHeapBlock *block) {
+    uint8_t *next = (uint8_t *)block + block_header_size() + block->size;
+    return next < heap->start + heap->used ? (DndHeapBlock *)next : NULL;
+}
 static DndObject *block_object(DndHeapBlock *block) { return (DndObject *)((uint8_t *)block + block_header_size()); }
 static DndHeapBlock *object_block(DndObject *object) { return (DndHeapBlock *)((uint8_t *)object - block_header_size()); }
 
@@ -143,45 +149,61 @@ static bool in_heap(const DndManagedHeap *heap, const DndObject *object) {
 
 static void rebuild_free_list(DndManagedHeap *heap) {
     heap->free_list = NULL;
+    DndHeapBlock *last_free = NULL;
     DndHeapBlock *block = first_block(heap);
     while (block) {
+        DndHeapBlock *next = next_block(heap, block);
         if (block->free) {
-            while (block->next && block->next->free &&
-                   (uint8_t *)block + block_header_size() + block->size == (uint8_t *)block->next) {
-                DndHeapBlock *next = block->next;
+            while (next && next->free) {
                 block->size += (uint32_t)(block_header_size() + next->size);
-                block->next = next->next;
+                next = next_block(heap, block);
             }
-            if (!heap->free_list) heap->free_list = block;
+            /* A free physical tail becomes bump-allocation space again. */
+            if (!next) {
+                heap->used = (size_t)((uint8_t *)block - heap->start);
+                if (!heap->used) heap->blocks = NULL;
+                break;
+            }
+            if (last_free) last_free->next = block;
+            else heap->free_list = block;
+            block->next = NULL;
+            last_free = block;
         }
-        block = block->next;
+        block = next;
     }
 }
 
-static DndObject *prepare_block(DndManagedHeap *heap, DndHeapBlock *block, const DndType *type, size_t bytes) {
-    size_t original = block->size;
-    size_t minimum_tail = block_header_size() + align8(sizeof(DndObject) + 8);
-    if (original >= bytes + minimum_tail) {
-        DndHeapBlock *tail = (DndHeapBlock *)((uint8_t *)block + block_header_size() + bytes);
-        memset(tail, 0, block_header_size());
-        tail->size = (uint32_t)(original - bytes - block_header_size());
-        tail->free = 1;
-        tail->next = block->next;
-        block->next = tail;
-        block->size = (uint32_t)bytes;
-    }
+static DndObject *prepare_block(DndHeapBlock *block, const DndType *type) {
     block->free = 0;
     block->marked = 0;
+    block->next = NULL;
     DndObject *object = block_object(block);
     memset(object, 0, block->size);
     object->type = type;
-    rebuild_free_list(heap);
     return object;
 }
 
 static DndObject *allocate_from_free(DndManagedHeap *heap, const DndType *type, size_t bytes) {
-    for (DndHeapBlock *block = first_block(heap); block; block = block->next)
-        if (block->free && block->size >= bytes) return prepare_block(heap, block, type, bytes);
+    DndHeapBlock *previous = NULL;
+    for (DndHeapBlock *block = (DndHeapBlock *)heap->free_list; block; block = block->next) {
+        if (block->size >= bytes) {
+            DndHeapBlock *replacement = block->next;
+            size_t minimum_tail = block_header_size() + align8(sizeof(DndObject) + 8);
+            if (block->size - bytes >= minimum_tail) {
+                DndHeapBlock *tail = (DndHeapBlock *)((uint8_t *)block + block_header_size() + bytes);
+                memset(tail, 0, block_header_size());
+                tail->size = (uint32_t)(block->size - bytes - block_header_size());
+                tail->free = 1;
+                tail->next = replacement;
+                replacement = tail;
+                block->size = (uint32_t)bytes;
+            }
+            if (previous) previous->next = replacement;
+            else heap->free_list = replacement;
+            return prepare_block(block, type);
+        }
+        previous = block;
+    }
     return NULL;
 }
 
@@ -211,13 +233,8 @@ static DndObject *allocate(DndManagedHeap *heap, const DndType *type, size_t byt
     memset(block, 0, block_header_size());
     block->size = (uint32_t)bytes;
     if (!heap->blocks) heap->blocks = block;
-    else {
-        DndHeapBlock *tail = first_block(heap);
-        while (tail->next) tail = tail->next;
-        tail->next = block;
-    }
     heap->used += total;
-    return prepare_block(heap, block, type, bytes);
+    return prepare_block(block, type);
 }
 
 void dnd_managed_heap_init(DndManagedHeap *heap, void *memory, size_t size) {
@@ -907,32 +924,34 @@ void dnd_gc_frame_pop(DndGcFrame *frame) {
     if (gc_frames == frame) gc_frames = frame->previous;
 }
 
-/* Marking is iterative: the GameCube stack must not grow with object graph depth.
-   State 1 is discovered; state 2 has had its outgoing references scanned. */
-static void mark_object(DndManagedHeap *heap, DndObject *object) {
+/* Marking uses the existing block links: it requires neither recursion nor
+   allocation, and visits each discovered object once in any graph order. */
+static void mark_object(DndManagedHeap *heap, DndObject *object, DndHeapBlock **pending) {
     if (!object || !in_heap(heap, object)) return;
     DndHeapBlock *block = object_block(object);
     if (block->free || block->marked || !object->type) return;
     block->marked = 1;
+    block->next = *pending;
+    *pending = block;
 }
 
 /* Embedded reference slots in packed values need not have host pointer alignment. */
 static DndObject *read_reference(const void *slot){DndObject *value;memcpy(&value,slot,sizeof(value));return value;}
-static void scan_object_references(DndManagedHeap *heap, DndHeapBlock *block) {
+static void scan_object_references(DndManagedHeap *heap, DndHeapBlock *block, DndHeapBlock **pending) {
     DndObject *object = block_object(block);
     const DndType *type = object->type;
     for (const DndType *current = type; current; current = current->base_type) {
         for (uint16_t i = 0; i < current->reference_count; i++) {
             uint32_t offset = current->reference_offsets[i];
             if ((size_t)offset <= block->size && sizeof(void *) <= block->size - offset)
-                mark_object(heap, read_reference((uint8_t *)object + offset));
+                mark_object(heap, read_reference((uint8_t *)object + offset), pending);
         }
     }
     if (type == &DND_TYPE_ARRAY) {
         DndArray *array = (DndArray *)object;
         if (array->elements_are_references) {
             for (uint32_t i = 0; i < array->length; i++)
-                mark_object(heap, read_reference(array->data + (size_t)i * array->element_size));
+                mark_object(heap, read_reference(array->data + (size_t)i * array->element_size), pending);
         } else if (array->element_type && array->element_type->reference_count) {
             for (uint32_t i = 0; i < array->length; i++)
                 for (uint16_t r = 0; r < array->element_type->reference_count; r++) {
@@ -940,7 +959,7 @@ static void scan_object_references(DndManagedHeap *heap, DndHeapBlock *block) {
                     if (offset >= sizeof(DndObject) &&
                         (size_t)(offset - sizeof(DndObject)) <= array->element_size &&
                         sizeof(void *) <= array->element_size - (offset - sizeof(DndObject)))
-                        mark_object(heap, read_reference(array->data + (size_t)i * array->element_size + offset - sizeof(DndObject)));
+                        mark_object(heap, read_reference(array->data + (size_t)i * array->element_size + offset - sizeof(DndObject)), pending);
                 }
         }
     }
@@ -951,10 +970,11 @@ void dnd_gc_set_stress(bool enabled) { gc_stress = enabled; }
 void dnd_gc_collect(DndManagedHeap *heap, const DndRootSet *roots) {
     if (!heap) return;
     heap->collections++;
-    for (DndHeapBlock *block = first_block(heap); block; block = block->next) block->marked = 0;
+    DndHeapBlock *pending = NULL;
+    for (DndHeapBlock *block = first_block(heap); block; block = next_block(heap, block)) block->marked = 0;
     if (roots)
         for (size_t i = 0; i < roots->count; i++)
-            if (roots->slots[i]) mark_object(heap, read_reference(roots->slots[i]));
+            if (roots->slots[i]) mark_object(heap, read_reference(roots->slots[i]), &pending);
     /* Explicitly registered roots can outlive the immediate call stack.
        Future per-thread contexts will register their root sets here. */
     for (DndGcRootRegistration *registration = registered_roots;
@@ -962,52 +982,36 @@ void dnd_gc_collect(DndManagedHeap *heap, const DndRootSet *roots) {
         if (registration->roots)
             for (size_t i = 0; i < registration->roots->count; ++i)
                 if (registration->roots->slots[i])
-                    mark_object(heap, read_reference(registration->roots->slots[i]));
+                    mark_object(heap, read_reference(registration->roots->slots[i]), &pending);
     /* Inactive sequential contexts retain live frames and exception objects.
        The owner must unregister them before frame storage goes out of scope.
        Concurrent mutation is NOT supported without stop-the-world locking. */
     for (DndExecutionContext *context = registered_contexts;
          context; context = context->next_registered) {
-        if (context->exception_pending) mark_object(heap, context->exception_object);
+        if (context->exception_pending) mark_object(heap, context->exception_object, &pending);
         for (DndGcFrame *frame = context->gc_frames; frame; frame = frame->previous)
             for (size_t i = 0; i < frame->count; ++i)
-                if (frame->slots[i]) mark_object(heap, read_reference(frame->slots[i]));
+                if (frame->slots[i]) mark_object(heap, read_reference(frame->slots[i]), &pending);
     }
     /* A pending managed exception is a live root during stack unwinding. */
-    if (exception_is_pending) mark_object(heap, exception_object);
+    if (exception_is_pending) mark_object(heap, exception_object, &pending);
     for (DndGcFrame *frame = gc_frames; frame; frame = frame->previous)
         for (size_t i = 0; i < frame->count; i++)
-            if (frame->slots[i]) mark_object(heap, read_reference(frame->slots[i]));
+            if (frame->slots[i]) mark_object(heap, read_reference(frame->slots[i]), &pending);
 
-    /* No recursion and no allocations during collection. Each pass processes
-       every newly discovered object, including cyclic and deeply linked graphs. */
-    bool pending;
-    do {
-        pending = false;
-        for (DndHeapBlock *block = first_block(heap); block; block = block->next)
-            if (!block->free && block->marked == 1) {
-                block->marked = 2;
-                scan_object_references(heap, block);
-                pending = true;
-            }
-    } while (pending);
+    while (pending) {
+        DndHeapBlock *block = pending;
+        pending = block->next;
+        block->next = NULL;
+        scan_object_references(heap, block, &pending);
+    }
 
-    for (DndHeapBlock *block = first_block(heap); block; block = block->next)
+    for (DndHeapBlock *block = first_block(heap); block; block = next_block(heap, block))
         if (!block->free && !block->marked) {
             block->free = 1;
             block_object(block)->type = NULL;
         }
 
-    rebuild_free_list(heap);
-    while (heap->blocks) {
-        DndHeapBlock *last = first_block(heap);
-        DndHeapBlock *before = NULL;
-        while (last->next) { before = last; last = last->next; }
-        if (!last->free) break;
-        heap->used = (size_t)((uint8_t *)last - heap->start);
-        if (before) before->next = NULL;
-        else heap->blocks = NULL;
-    }
     rebuild_free_list(heap);
 }
 

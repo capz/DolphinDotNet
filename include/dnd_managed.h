@@ -114,8 +114,8 @@ typedef struct {
     uint8_t *start;
     size_t capacity;
     size_t used;
-    void *blocks;
-    void *free_list;
+    void *blocks;     /* First physical block, or NULL for an empty heap. */
+    void *free_list;  /* Free blocks only; live blocks need no allocator search. */
     size_t collections;
 } DndManagedHeap;
 

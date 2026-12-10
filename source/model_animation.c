@@ -182,6 +182,8 @@ static void global(DndInstance *in, unsigned node) {
   in->done[node] = 1;
 }
 void dnd_model_drop_vertices(DndInstance *in) {
+  if (in->evaluation == DND_POSE_READY)
+    in->evaluation = DND_POSE_SKIN_RETIRED;
   dnd_model_free(in->workspace, &in->bytes);
   in->workspace = NULL;
   in->palette_joints = 0;
@@ -249,9 +251,14 @@ int dnd_model_skin_prepare_step(DndInstance *in, DndSkinPrepareProgress *p,
   DndModel *m = in->model;
   if (p->phase > SKIN_FINISHED || p->mesh > m->meshes || !in->vertices)
     return -1;
+  if (p->phase != SKIN_FINISHED && in->evaluation == DND_POSE_READY)
+    in->evaluation = DND_POSE_SKIN_RETIRED;
   while (p->work < maximum_work) {
-    if (p->phase == SKIN_FINISHED)
+    if (p->phase == SKIN_FINISHED) {
+      if (in->evaluation == DND_POSE_SKIN_RETIRED)
+        in->evaluation = DND_POSE_READY;
       return 1;
+    }
     if (p->phase == SKIN_SCAN) {
       if (in->workspace) {
         p->joint = 0;
@@ -278,6 +285,8 @@ int dnd_model_skin_prepare_step(DndInstance *in, DndSkinPrepareProgress *p,
     if (p->phase == SKIN_MESH) {
       if (p->mesh == m->meshes) {
         p->phase = SKIN_FINISHED;
+        if (in->evaluation == DND_POSE_SKIN_RETIRED)
+          in->evaluation = DND_POSE_READY;
         return 1;
       }
       DndMesh *mesh = &m->mesh[p->mesh];
@@ -366,6 +375,8 @@ int dnd_model_skin_retire_step(DndInstance *in, unsigned *cursor,
     if (*cursor == in->model->meshes + 1)
       return 1;
     if (!*cursor) {
+      if (in->evaluation == DND_POSE_READY)
+        in->evaluation = DND_POSE_SKIN_RETIRED;
       dnd_model_free(in->workspace, &in->bytes);
       in->workspace = NULL;
       in->palette_joints = 0;
@@ -379,6 +390,9 @@ int dnd_model_skin_retire_step(DndInstance *in, unsigned *cursor,
   return *cursor == in->model->meshes + 1 ? 1 : 0;
 }
 int dnd_model_evaluate(DndInstance *in) {
+  /* A failed sample/allocation must be retried even when playback time stays
+   * clamped on the following Update. Only a complete pose is reusable. */
+  in->evaluation = DND_POSE_DIRTY;
   DndModel *m = in->model;
   if (!m->ready)
     return -1;
@@ -443,6 +457,7 @@ int dnd_model_evaluate(DndInstance *in) {
     DCFlushRange(in->vertices[i],mesh->vertices*6*sizeof(float));
 #endif
   }
+  in->evaluation = DND_POSE_READY;
   return 0;
 }
 int dnd_model_instance(int token, int budget) {
@@ -563,26 +578,31 @@ int dnd_model_control(int token, int op, float value) {
   if (op == 0) {
     if (in->paused || value == 0 || (in->clip < 0 && in->next < 0))
       return 0;
-    if (!in->paused) {
-      float delta = value * in->speed;
-      if (!isfinite(delta))
-        return -1;
-      if (in->clip >= 0)
-        in->time = advance(in->time, delta, in->model->clip[in->clip].duration,
-                           in->loop);
-      if (in->next >= 0) {
-        in->next_time =
-            advance(in->next_time, delta, in->model->clip[in->next].duration,
-                    in->next_loop);
-        in->elapsed += value;
-        if (in->elapsed >= in->fade) {
-          in->clip = in->next;
-          in->time = in->next_time;
-          in->loop = in->next_loop;
-          in->next = -1;
-        }
+    int clip = in->clip, next = in->next;
+    float time = in->time, next_time = in->next_time, elapsed = in->elapsed;
+    float delta = value * in->speed;
+    if (!isfinite(delta))
+      return -1;
+    if (in->clip >= 0)
+      in->time = advance(in->time, delta, in->model->clip[in->clip].duration,
+                         in->loop);
+    if (in->next >= 0) {
+      in->next_time =
+          advance(in->next_time, delta, in->model->clip[in->next].duration,
+                  in->next_loop);
+      in->elapsed += value;
+      if (in->elapsed >= in->fade) {
+        in->clip = in->next;
+        in->time = in->next_time;
+        in->loop = in->next_loop;
+        in->next = -1;
       }
     }
+    /* Speed zero, a completed non-looping clip, or an exact loop period can
+     * leave every pose input unchanged. Fades still advance on wall time. */
+    if (in->evaluation == DND_POSE_READY && in->clip == clip && in->next == next &&
+        in->time == time && in->next_time == next_time && in->elapsed == elapsed)
+      return 0;
   } else if (op == 3) {
     in->clip = in->next = -1;
     in->time = 0;

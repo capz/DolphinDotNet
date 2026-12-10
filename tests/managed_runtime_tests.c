@@ -155,7 +155,134 @@ static void array_clone_contracts(void) {
     assert(((TestNode *)dnd_array_load_ref(refs_copy, 0))->value == 42);
 }
 
+static void allocator_fragmentation_contracts(void) {
+    _Alignas(8) uint8_t memory[4096];
+    DndManagedHeap heap;
+    dnd_managed_heap_init(&heap, memory, sizeof(memory));
+    DndType small = DND_TYPE_OBJECT, medium = DND_TYPE_OBJECT, large = DND_TYPE_OBJECT;
+    small.instance_size = sizeof(DndObject) + 16;
+    medium.instance_size = 128;
+    large.instance_size = 320;
+    DndObject *roots[8] = {0};
+    DndObject **slots[8];
+    for (size_t i = 0; i < 8; ++i) slots[i] = &roots[i];
+    DndGcFrame frame;
+    dnd_gc_frame_push(&frame, slots, 8);
+
+    DndObject *first_gap = dnd_object_new(&heap, &small);
+    roots[0] = dnd_object_new(&heap, &NODE_TYPE);
+    DndObject *large_gap = dnd_object_new(&heap, &large);
+    roots[1] = dnd_object_new(&heap, &NODE_TYPE);
+    DndObject *adjacent_gap = dnd_object_new(&heap, &medium);
+    DndObject *adjacent_second = dnd_object_new(&heap, &medium);
+    roots[2] = dnd_object_new(&heap, &NODE_TYPE);
+    assert(first_gap && large_gap && adjacent_gap && adjacent_second && roots[2]);
+    memset((uint8_t *)large_gap + sizeof(DndObject), 0xa5,
+           large.instance_size - sizeof(DndObject));
+    size_t retained_end = heap.used;
+    assert(dnd_object_new(&heap, &large));
+    dnd_gc_collect(&heap, NULL);
+    assert(heap.used == retained_end);
+
+    /* A failed request must leave each surviving free region reusable. */
+    DndType oversized = DND_TYPE_OBJECT;
+    oversized.instance_size = sizeof(memory);
+    assert(!dnd_object_new(&heap, &oversized));
+    assert(dnd_exception_kind() == DND_EXCEPTION_OUT_OF_MEMORY);
+    dnd_exception_clear();
+    assert(heap.used == retained_end);
+
+    /* Skip a small head, replace a later free-list entry with its split tail,
+       then remove the head without losing either later free region. */
+    roots[3] = dnd_object_new(&heap, &medium);
+    assert(roots[3] == large_gap);
+    for (size_t i = sizeof(DndObject); i < medium.instance_size; ++i)
+        assert(((uint8_t *)roots[3])[i] == 0);
+    roots[7] = dnd_object_new(&heap, &DND_TYPE_OBJECT);
+    assert(roots[7] == first_gap);
+    roots[4] = dnd_object_new(&heap, &medium);
+    roots[5] = dnd_object_new(&heap, &medium);
+    roots[6] = dnd_object_new(&heap, &medium);
+    assert(roots[4] && roots[5] == adjacent_gap && roots[6] == adjacent_second);
+    assert(heap.used == retained_end);
+    dnd_gc_collect(&heap, NULL);
+    for (size_t i = 0; i < 8; ++i) assert(roots[i] && roots[i]->type);
+
+    /* Recombine the split allocation and its remainder, including a free
+       block too small for the preceding medium requests. */
+    roots[3] = roots[4] = NULL;
+    dnd_gc_collect(&heap, NULL);
+    roots[3] = dnd_object_new(&heap, &large);
+    assert(roots[3] == large_gap && heap.used == retained_end);
+    for (size_t i = 0; i < 8; ++i) roots[i] = NULL;
+    dnd_gc_collect(&heap, NULL);
+    assert(heap.used == 0 && !heap.blocks && !heap.free_list);
+    roots[0] = dnd_object_new(&heap, &small);
+    assert(roots[0] == first_gap);
+    dnd_gc_frame_pop(&frame);
+    dnd_gc_collect(&heap, NULL);
+    assert(heap.used == 0);
+}
+
+static void reverse_graph_contracts(void) {
+    static _Alignas(8) uint8_t memory[256 * 1024];
+    DndManagedHeap heap;
+    dnd_managed_heap_init(&heap, memory, sizeof(memory));
+    DndObject *head = NULL, *array_root = NULL;
+    DndObject **slots[] = { &head, &array_root };
+    DndGcFrame frame;
+    dnd_gc_frame_push(&frame, slots, 2);
+    TestNode *tail = NULL;
+    enum { count = 4096 };
+    for (int i = 0; i < count; ++i) {
+        TestNode *node = (TestNode *)dnd_object_new(&heap, &NODE_TYPE);
+        assert(node);
+        node->value = i;
+        node->child = head;
+        head = (DndObject *)node;
+        if (!tail) tail = node;
+    }
+    tail->child = head;
+
+    /* Packed value-array references share the reverse chain and its cycle.
+       Duplicated roots must not enqueue the same block twice. */
+    const uint32_t packed_refs[] = { sizeof(DndObject) + 1 };
+    const DndType packed = { "PackedReference", &DND_TYPE_OBJECT,
+        sizeof(DndObject) + 1 + sizeof(DndObject *), 0, NULL, 1, packed_refs,
+        DND_TYPE_FLAG_VALUE_TYPE, 0, NULL, 0, NULL };
+    size_t stride = sizeof(DndObject *) + 1;
+    DndArray *array = dnd_managed_array_new_typed(&heap, 3, (uint32_t)stride, &packed, false);
+    assert(array);
+    array_root = (DndObject *)array;
+    memcpy(array->data + 1, &head, sizeof(head));
+    memcpy(array->data + stride + 1, &head, sizeof(head));
+    memcpy(array->data + 2 * stride + 1, &tail, sizeof(tail));
+    head = NULL;
+    size_t retained = heap.used;
+    for (int round = 0; round < 3; ++round) {
+        dnd_gc_collect(&heap, NULL);
+        assert(heap.used == retained);
+        TestNode *start;
+        memcpy(&start, array->data + 1, sizeof(start));
+        TestNode *node = start;
+        for (int i = count - 1; i >= 0; --i) {
+            assert(node && node->object.type == &NODE_TYPE && node->value == i);
+            node = (TestNode *)node->child;
+        }
+        assert(node == start);
+    }
+    memset(array->data, 0, 3 * stride);
+    dnd_gc_collect(&heap, NULL);
+    assert(array->object.type == &DND_TYPE_ARRAY);
+    array_root = NULL;
+    dnd_gc_collect(&heap, NULL);
+    assert(heap.used == 0 && !heap.blocks && !heap.free_list);
+    dnd_gc_frame_pop(&frame);
+}
+
 int main(void) {
+    allocator_fragmentation_contracts();
+    reverse_graph_contracts();
     builtin_message_contracts();
     shaped_array_contracts();
     array_clone_contracts();

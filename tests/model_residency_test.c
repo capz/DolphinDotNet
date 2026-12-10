@@ -17,7 +17,8 @@ uint64_t dnd_buffer_held_address(int token,int offset,int count) {
   (void)token; (void)offset; (void)count; return 0;
 }
 enum { COPY=1, OFFSETS, RETIRE_SKINS, RETIRE_TEXTURES, FREE_PACKAGE,
-       REBASE, TEXTURE_SEARCH, TEXTURE_COMPARE, TEXTURE_COPY, PREPARE_SKINS, PUBLISH };
+       REBASE, TEXTURE_SEARCH, TEXTURE_COMPARE, TEXTURE_COPY, PREPARE_SKINS, PUBLISH,
+       COMPACT_BEGIN=16, COMPACT_COPY, COMPACT_REBASE };
 static void put(unsigned char *p,unsigned value) {
   for(unsigned i=0;i<4;i++)p[i]=(unsigned char)(value>>(24-i*8));
 }
@@ -126,6 +127,15 @@ static void no_leaks(void) {
   assert(dnd_aram_broker_stat(0)==0);
   assert(dnd_aram_stat(1)==0&&dnd_aram_stat(4)==0);
 }
+static void snapshot_matches(int token,const unsigned char *package,unsigned length) {
+  DndArray *part=array(513);
+  for(unsigned offset=0;offset<length;) {
+    unsigned bytes=length-offset;if(bytes>part->length)bytes=part->length;
+    assert(dnd_model_copy(token,(int)offset,part,(int)bytes,0)==0);
+    assert(!memcmp(part->data,package+offset,bytes));offset+=bytes;
+  }
+  free(part);
+}
 static void round_trip(const unsigned char *package,unsigned length) {
   int token=load(package,length),store=backing(length);
   DndModel *m=dnd_model_find(token,false);assert(m);
@@ -188,7 +198,7 @@ static void round_trip(const unsigned char *package,unsigned length) {
   transfer(store,0,original,1);free(original);free(broken);
   begin(token,store,1);assert(finish(token,0)==1);
   assert(m->ready&&m->package&&!m->staged&&!m->residency_offsets);
-  assert(!memcmp(m->package,package,length)&&m->bytes==before_model);
+  snapshot_matches(token,package,length);assert(m->bytes==before_model);
   assert(in->bytes==before_instance&&!memcmp(in->global,globals,m->nodes*64));free(globals);
   float actual[6];assert(dnd_model_vertex(instance,0,1,actual)==0);
   assert(!memcmp(actual,expected,sizeof(actual)));
@@ -291,11 +301,13 @@ static void hash_collision(const unsigned char *package,unsigned length) {
   begin(b,0,0);assert(finish(b,0)==1);assert(dnd_model_stat(b,6)==0);
   assert(dnd_model_dispose(b)==0&&dnd_aram_dispose(store)==0);free(changed);no_leaks();
 }
+#include "model_package_compaction_test.inc"
 int main(int argc,char **argv) {
   assert(dnd_aram_initialize(2*1024*1024));
   unsigned length;unsigned char *p=fixture_package(false,&length);
   round_trip(p,length);shared_textures(p,length);hash_collision(p,length);closed_owner(p,length);free(p);
   p=fixture_package(true,&length);round_trip(p,length);free(p);
+  package_compaction_tests();
   if(argc>1){
     char name[4096];snprintf(name,sizeof(name),"%s/sd/animated.dndmodel",argv[1]);
     FILE *f=fopen(name,"rb");assert(f);assert(!fseek(f,0,SEEK_END));long size=ftell(f);

@@ -5,7 +5,8 @@ enum {
   MR_COPY=1, MR_OFFSETS, MR_RETIRE_SKINS, MR_RETIRE_TEXTURES, MR_FREE_PACKAGE,
   MR_REBASE, MR_TEXTURE_SEARCH, MR_TEXTURE_COMPARE, MR_TEXTURE_COPY,
   MR_PREPARE_SKINS, MR_PUBLISH, MR_ABORT_TEXTURES, MR_ABORT_SKINS,
-  MR_ABORT_REBASE, MR_ABORT_PACKAGE
+  MR_ABORT_REBASE, MR_ABORT_PACKAGE, MR_COMPACT_BEGIN, MR_COMPACT_COPY,
+  MR_COMPACT_REBASE
 };
 typedef struct DndModelResidency {
   int aram, request, phase, error, cache;
@@ -14,6 +15,8 @@ typedef struct DndModelResidency {
   unsigned mesh, skin, clip, instance, instance_token, retire_cursor;
   unsigned texture, texture_cursor, search, free_slot, compare;
   unsigned last_bytes, last_work;
+  unsigned compact_mesh, compact_skin, compact_clip, compact_position, copy_bytes;
+  unsigned char *copy_buffer, *compact;
   DndSha256 sha;
   DndSkinPrepareProgress skin_progress;
 } DndModelResidency;
@@ -40,6 +43,8 @@ static void residency_pending_texture(DndModel *m,DndModelResidency *w) {
 static int residency_done(DndModel *m,int result) {
   DndModelResidency *w=m->residency;
   m->residency=NULL;
+  dnd_model_free(w->copy_buffer,&m->bytes);
+  dnd_model_free(w->compact,&m->bytes);
   dnd_model_free(w,&m->bytes);
   dnd_model_release(m); /* The state owns a native model lease until DMA drains. */
   return result;
@@ -64,8 +69,10 @@ static int residency_rebase(DndModel *m,DndModelResidency *w,unsigned maximum,
   while (work<maximum && w->mesh<m->meshes) {
     DndMesh *mesh=&m->mesh[w->mesh++];
     if (relative) {
-      mesh->data=(const unsigned char *)(uintptr_t)(mesh->data-base);
-      mesh->index=(const unsigned char *)(uintptr_t)(mesh->index-base);
+      unsigned data=(unsigned)(mesh->data-base),index=(unsigned)(mesh->index-base);
+      if(m->package_compact){data=model_original_offset(m,data);index=model_original_offset(m,index);}
+      mesh->data=(const unsigned char *)(uintptr_t)data;
+      mesh->index=(const unsigned char *)(uintptr_t)index;
     } else {
       mesh->data=base+(uintptr_t)mesh->data;
       mesh->index=base+(uintptr_t)mesh->index;
@@ -74,12 +81,16 @@ static int residency_rebase(DndModel *m,DndModelResidency *w,unsigned maximum,
   }
   while (work<maximum && w->skin<m->skins) {
     DndSkin *skin=&m->skin[w->skin++];
-    skin->data=relative?(const unsigned char *)(uintptr_t)(skin->data-base):base+(uintptr_t)skin->data;
+    if(relative){unsigned offset=(unsigned)(skin->data-base);
+      skin->data=(const unsigned char *)(uintptr_t)(m->package_compact?model_original_offset(m,offset):offset);
+    }else skin->data=base+(uintptr_t)skin->data;
     work++;
   }
   while (work<maximum && w->clip<m->clips) {
     DndClip *clip=&m->clip[w->clip++];
-    clip->tracks=relative?(const unsigned char *)(uintptr_t)(clip->tracks-base):base+(uintptr_t)clip->tracks;
+    if(relative){unsigned offset=(unsigned)(clip->tracks-base);
+      clip->tracks=(const unsigned char *)(uintptr_t)(m->package_compact?model_original_offset(m,offset):offset);
+    }else clip->tracks=base+(uintptr_t)clip->tracks;
     work++;
   }
   w->last_work=work;
@@ -125,7 +136,8 @@ int dnd_model_residency_begin(int token,int aram,int restore) {
       (!restore && !m->package) ||
       (restore && (!aram || !m->residency_digest_valid || !m->residency_offsets)) ||
       (!restore && !aram && !m->residency_digest_valid)) return -1;
-  if (!restore && ((const unsigned *)m->package)[-8] < ((m->length+63u)&~31u)) return -1;
+  unsigned resident_length=m->package_compact?model_compact_length(m):m->length;
+  if (!restore && ((const unsigned *)m->package)[-8] < ((resident_length+63u)&~31u)) return -1;
   DndModelResidency *w=dnd_model_alloc(sizeof(*w),&m->bytes,m->budget);
   if (!w) return -2;
   w->aram=aram;w->restore=restore!=0;w->cache=-1;w->free_slot=UINT_MAX;
@@ -134,6 +146,14 @@ int dnd_model_residency_begin(int token,int aram,int restore) {
   if (restore) {
     m->staged=dnd_model_alloc_uninitialized(m->length,&m->bytes,m->budget);
     if (!m->staged) {dnd_model_free(w,&m->bytes);return -2;}
+  } else if(aram&&m->package_compact) {
+    /* Reconstruct only the next DMA slice, rather than materializing a second
+     * full snapshot of pixels already owned by the cache. */
+    for(unsigned bytes=4096;bytes>=32;bytes/=2) {
+      w->copy_buffer=dnd_model_alloc(bytes,&m->bytes,m->budget);
+      if(w->copy_buffer){w->copy_bytes=bytes;break;}
+    }
+    if(!w->copy_buffer){dnd_model_free(w,&m->bytes);return -2;}
   }
   m->residency=w;m->refs++;
   return 0;
@@ -158,7 +178,8 @@ int dnd_model_residency_step(int token,int byte_budget,int work_budget,int cance
     w->request=0;w->cancel_requested=false;
     if (rc<0 && !w->error) residency_abort(w,-1);
     if (w->error) {w->phase=MR_ABORT_TEXTURES;return 2;}
-    unsigned char *bytes=(w->restore?m->staged:m->package)+w->position;
+    unsigned char *bytes=w->copy_buffer?w->copy_buffer:
+                           (w->restore?m->staged:m->package)+w->position;
     dnd_sha256_update(&w->sha,bytes,w->logical_bytes);
     w->last_bytes=w->logical_bytes;
     w->position+=w->transfer_bytes;
@@ -180,9 +201,15 @@ int dnd_model_residency_step(int token,int byte_budget,int work_budget,int cance
     }
     unsigned bytes=length-w->position;
     if (bytes>(unsigned)byte_budget) bytes=(unsigned)byte_budget;
+    if(w->copy_buffer&&bytes>w->copy_bytes)bytes=w->copy_bytes;
     w->logical_bytes=m->length-w->position;
     if (w->logical_bytes>bytes) w->logical_bytes=bytes;
-    unsigned char *address=(w->restore?m->staged:m->package)+w->position;
+    unsigned char *address=w->copy_buffer?w->copy_buffer:
+                           (w->restore?m->staged:m->package)+w->position;
+    if(w->copy_buffer) {
+      address=w->copy_buffer;memset(address,0,bytes);
+      model_snapshot_read(m,w->position,address,w->logical_bytes);
+    }
     int request=dnd_aram_request_memory(w->aram,(int)w->position,address,(int)bytes,
                                         w->restore?0:1,w->restore?0:2);
     if (request==-EAGAIN || request==-EBUSY) return 0;
@@ -207,7 +234,7 @@ int dnd_model_residency_step(int token,int byte_budget,int work_budget,int cance
     if (residency_drop_textures(m,w,(unsigned)work_budget)) w->phase=MR_FREE_PACKAGE;
     return 2;
   case MR_FREE_PACKAGE:
-    dnd_model_free(m->package,&m->bytes);m->package=NULL;
+    dnd_model_free(m->package,&m->bytes);m->package=NULL;m->package_compact=false;
     return residency_done(m,1);
   case MR_REBASE:
     if (residency_rebase(m,w,(unsigned)work_budget,false)) {
@@ -293,7 +320,44 @@ int dnd_model_residency_step(int token,int byte_budget,int work_budget,int cance
       if(!rc)return 2;
       w->instance++;w->instance_token=0;memset(&w->skin_progress,0,sizeof(w->skin_progress));
     }
-    if(w->instance==DND_INSTANCE_SLOTS)w->phase=MR_PUBLISH;
+    if(w->instance==DND_INSTANCE_SLOTS)w->phase=MR_COMPACT_BEGIN;
+    return 2;
+  case MR_COMPACT_BEGIN:
+    w->compact=model_compact_allocate(m);
+    if(!w->compact)w->phase=MR_PUBLISH;
+    else {w->position=w->compact_position=w->texture=0;w->phase=MR_COMPACT_COPY;}
+    return 2;
+  case MR_COMPACT_COPY: {
+    if(w->position==m->length){w->phase=MR_COMPACT_REBASE;return 2;}
+    if(w->texture<m->textures&&w->position==m->texture[w->texture].package_offset) {
+      w->position+=m->texture[w->texture++].size;w->last_work=1;return 2;
+    }
+    unsigned end=w->texture<m->textures?m->texture[w->texture].package_offset:m->length;
+    unsigned bytes=end-w->position;if(bytes>(unsigned)byte_budget)bytes=(unsigned)byte_budget;
+    unsigned char *target=w->compact+w->compact_position;
+    memcpy(target,m->staged+w->position,bytes);
+#ifdef DND_GAMECUBE_STORAGE
+    DCFlushRange(target,bytes);
+#endif
+    w->position+=bytes;w->compact_position+=bytes;w->last_bytes=bytes;return 2;
+  }
+  case MR_COMPACT_REBASE:
+    while(w->last_work<(unsigned)work_budget&&w->compact_mesh<m->meshes) {
+      DndMesh *mesh=&m->mesh[w->compact_mesh++];
+      mesh->data=model_compact_pointer(m,mesh->data,m->staged,w->compact);
+      mesh->index=model_compact_pointer(m,mesh->index,m->staged,w->compact);w->last_work++;
+    }
+    while(w->last_work<(unsigned)work_budget&&w->compact_skin<m->skins) {
+      DndSkin *skin=&m->skin[w->compact_skin++];
+      skin->data=model_compact_pointer(m,skin->data,m->staged,w->compact);w->last_work++;
+    }
+    while(w->last_work<(unsigned)work_budget&&w->compact_clip<m->clips) {
+      DndClip *clip=&m->clip[w->compact_clip++];
+      clip->tracks=model_compact_pointer(m,clip->tracks,m->staged,w->compact);w->last_work++;
+    }
+    if(w->compact_mesh==m->meshes&&w->compact_skin==m->skins&&w->compact_clip==m->clips) {
+      model_compact_commit(m,&m->staged,w->compact);w->compact=NULL;w->phase=MR_PUBLISH;
+    }
     return 2;
   case MR_PUBLISH:
     m->package=m->staged;m->staged=NULL;m->ready=true;
@@ -317,18 +381,30 @@ int dnd_model_residency_step(int token,int byte_budget,int work_budget,int cance
     unsigned used=0;
     while(used<(unsigned)work_budget && w->mesh) {
       DndMesh *mesh=&m->mesh[--w->mesh];
-      mesh->data=(const unsigned char *)(uintptr_t)(mesh->data-m->staged);
-      mesh->index=(const unsigned char *)(uintptr_t)(mesh->index-m->staged);used++;
+      const unsigned char *base=w->compact&&w->mesh<w->compact_mesh?w->compact:m->staged;
+      bool compact=m->package_compact||base==w->compact;
+      unsigned data=(unsigned)(mesh->data-base),index=(unsigned)(mesh->index-base);
+      mesh->data=(const unsigned char *)(uintptr_t)(compact?model_original_offset(m,data):data);
+      mesh->index=(const unsigned char *)(uintptr_t)(compact?model_original_offset(m,index):index);used++;
     }
     while(used<(unsigned)work_budget && w->skin) {
-      DndSkin *skin=&m->skin[--w->skin];skin->data=(const unsigned char *)(uintptr_t)(skin->data-m->staged);used++;
+      DndSkin *skin=&m->skin[--w->skin];
+      const unsigned char *base=w->compact&&w->skin<w->compact_skin?w->compact:m->staged;
+      bool compact=m->package_compact||base==w->compact;
+      unsigned offset=(unsigned)(skin->data-base);
+      skin->data=(const unsigned char *)(uintptr_t)(compact?model_original_offset(m,offset):offset);used++;
     }
     while(used<(unsigned)work_budget && w->clip) {
-      DndClip *clip=&m->clip[--w->clip];clip->tracks=(const unsigned char *)(uintptr_t)(clip->tracks-m->staged);used++;
+      DndClip *clip=&m->clip[--w->clip];
+      const unsigned char *base=w->compact&&w->clip<w->compact_clip?w->compact:m->staged;
+      bool compact=m->package_compact||base==w->compact;
+      unsigned offset=(unsigned)(clip->tracks-base);
+      clip->tracks=(const unsigned char *)(uintptr_t)(compact?model_original_offset(m,offset):offset);used++;
     }
     w->last_work=used;
     if(w->mesh||w->skin||w->clip)return 2;
     m->residency_offsets=true;dnd_model_free(m->staged,&m->bytes);m->staged=NULL;
+    m->package_compact=false;
     return residency_done(m,w->error);
   }
   default:return -1;

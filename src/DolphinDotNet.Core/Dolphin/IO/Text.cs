@@ -15,10 +15,28 @@ public abstract class TextReader : IDisposable
     public virtual global::System.Threading.Tasks.Task<string> ReadToEndAsync(){var work=new ReadWork(this,false);Dolphin.Threading.Tasks.Scheduler.Post(work.Step);return work.Completion.Task!;}
     private sealed class ReadWork
     {
-        private readonly TextReader reader;private readonly bool line;private string text="";private bool any;
+        private readonly TextReader reader;private readonly bool line;private char[] chars=new char[1024];private int count;private bool any;
         internal readonly global::System.Threading.Tasks.TaskCompletionSource<string?> Completion=new global::System.Threading.Tasks.TaskCompletionSource<string?>();
         internal ReadWork(TextReader reader,bool line){this.reader=reader;this.line=line;}
-        internal void Step(){try{var chars=new char[1024];var n=0;var done=false;while(n<chars.Length){var c=reader.Read();if(c<0){done=true;break;}any=true;if(line&&(c==10||c==13)){if(c==13&&reader.Peek()==10)reader.Read();done=true;break;}chars[n++]=(char)c;}text=string.Concat(text,NativeText.FromChars(chars,0,n));if(done)Completion.SetResult(line&&!any?null:text);else Dolphin.Threading.Tasks.Scheduler.Post(Step);}catch(Exception error){Completion.SetException(error);}}
+        internal void Step()
+        {
+            try{
+                bool done=false;
+                // Bound each callback's work while retaining one amortized-linear buffer.
+                for(int n=0;n<1024;n++){
+                    int c=reader.Read();if(c<0){done=true;break;}any=true;
+                    if(line&&(c==10||c==13)){if(c==13&&reader.Peek()==10)reader.Read();done=true;break;}
+                    if(count==chars.Length){
+                        if(count==int.MaxValue)throw new OutOfMemoryException("Text is too large.");
+                        int capacity=count>int.MaxValue/2?int.MaxValue:count*2;
+                        var next=new char[capacity];Array.Copy(chars,next,count);chars=next;
+                    }
+                    chars[count++]=(char)c;
+                }
+                if(done)Completion.SetResult(line&&!any?null:NativeText.FromChars(chars,0,count));
+                else Dolphin.Threading.Tasks.Scheduler.Post(Step);
+            }catch(Exception error){Completion.SetException(error);}
+        }
     }
     public virtual void Close()=>Dispose();
     public virtual void Dispose(){}

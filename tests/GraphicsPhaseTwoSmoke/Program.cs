@@ -30,6 +30,14 @@ internal static class Program
         builder.AddRoundedRectangle(new RectF(50,10,20,30),4,Color32.White,4);
         if(builder.VertexCount!=90)return 5;
         using var geometry=builder.Build();builder.Clear();if(geometry.NativeBytes!=90*36)return 6;
+        builder.AddRectangle(new RectF(0,0,4,4),Color32.Black);
+        using var rebuilt=builder.Build();builder.Clear();
+        if(rebuilt.NativeBytes!=6*36||geometry.NativeBytes!=90*36)return 23;
+        var prefix=new VertexPositionColorTexture[6];
+        prefix[3].Position.X=float.NaN;
+        using var prefixMesh=Mesh.Create(prefix,3,null,0);
+        if(prefixMesh.NativeBytes!=3*36)return 24;
+        try{Mesh.Create(prefix);return 25;}catch(ArgumentException){}
         var tiny=new Geometry2DBuilder(3);
         try{tiny.AddCircle(default,1,Color32.White,8);return 7;}catch(InvalidOperationException){}
         if(tiny.VertexCount!=0)return 8;

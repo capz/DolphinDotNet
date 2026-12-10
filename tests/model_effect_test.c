@@ -439,6 +439,13 @@ int main(void) {
  ((float*)worlds->data)[16+14]=0;before=draws;
  assert(dnd_model_draw_models(ids,worlds,2)==0);
  assert(record[(before+2)%16].world_x==0&&record[(before+3)%16].world_x==100);
+ // Resolved instance slots preserve sparse object indices and repeated handles.
+ ((int*)ids->data)[0]=0;before=draws;
+ assert(dnd_model_draw_models(ids,worlds,2)==0&&draws==before+3);
+ for(int i=0;i<3;i++)assert(record[(before+i)%16].world_x==100);
+ ((int*)ids->data)[0]=123;((int*)ids->data)[1]=123;before=draws;
+ assert(dnd_model_draw_models(ids,worlds,2)==0&&draws==before+6);
+ assert(record[(before+2)%16].world_x==0&&record[(before+3)%16].world_x==100);
  ((int*)ids->data)[1]=-1;before=draws;triangles=dnd_performance_stats()->triangles;
  assert(dnd_model_draw_models(ids,worlds,2)<0&&draws==before&&dnd_performance_stats()->triangles==triangles);
  ((int*)ids->data)[1]=124;((float*)worlds->data)[16]=0;

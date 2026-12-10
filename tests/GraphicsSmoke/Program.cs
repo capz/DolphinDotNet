@@ -134,9 +134,15 @@ internal static class Program
         {
         using(var asset=new Dolphin.Storage.AssetStream(testPath))
         {
+            if(asset.Length!=testBytes.Length)return 48;
             if(await asset.ReadAtAsync(16,diskTarget,0,64)!=64)return 39;
             var verify=new byte[64];diskTarget.Read(verify);
             for(int i=0;i<verify.Length;i++)if(verify[i]!=testBytes[i+16])return 40;
+            Dolphin.Storage.AssetStream.UseNativeReads=false;
+            if(await asset.ReadAtAsync(0,diskTarget,0,64)!=64)return 49;
+            diskTarget.Read(verify);for(int i=0;i<verify.Length;i++)if(verify[i]!=testBytes[i])return 50;
+            Dolphin.Storage.AssetStream.UseNativeReads=true;
+            if(await asset.ReadAtAsync(16,diskTarget,0,64)!=64)return 51;
         }
         }
         catch(InvalidOperationException){return 47;}

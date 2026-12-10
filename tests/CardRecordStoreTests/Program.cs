@@ -27,6 +27,25 @@ Check(failed&&new CardRecordStore(exhausted).Read("town").Length==16000);
 // An invalid newest checkpoint must retain its last complete predecessor.
 media=before.Copy();store=new CardRecordStore(media);store.Write("options",new byte[]{9});
 int newest=media.LastBlock;media.Data[newest][11]^=1;store=new CardRecordStore(media);Check(store.Read("options").SequenceEqual(new byte[]{4,5}));
+// Verification workspace must stay bounded when a record spans many blocks.
+long WriteAllocation(int bytes){
+    var allocationStore=new CardRecordStore(new Card(64),true);var payload=new byte[bytes];
+    long start=GC.GetAllocatedBytesForCurrentThread();allocationStore.Write("large",payload);
+    return GC.GetAllocatedBytesForCurrentThread()-start;
+}
+WriteAllocation(8192); // Warm the write path before comparing allocation counts.
+long oneBlock=WriteAllocation(8192),eightBlocks=WriteAllocation(65536);
+Check(eightBlocks<=oneBlock+128);
+// Readback must still verify every page, including a partial final page.
+var original=new byte[9000];var replacement=new byte[3*8192+17];
+for(int i=0;i<replacement.Length;i++)replacement[i]=(byte)(i*13+1);
+var largeCard=new Card(32);new CardRecordStore(largeCard,true).Write("large",original);
+for(int operation=0;operation<5;operation++)foreach(int cut in new[]{0,4096,8191,8192}){
+    var card=largeCard.Copy();var s=new CardRecordStore(card);card.FaultWrite=operation;card.Cut=cut;
+    try{s.Write("large",replacement);}catch(IOException){}
+    card.FaultWrite=-1;var result=new CardRecordStore(card).Read("large");
+    Check(result.SequenceEqual(original)||result.SequenceEqual(replacement));
+}
 Console.WriteLine(checks+" record-store checks passed: every torn-sector boundary, neighbors, packing, bounded small writes, checkpoint fallback, deletion and exhaustion.");
 sealed class Card : ICardBlockStorage
 {

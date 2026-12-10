@@ -233,11 +233,97 @@ static void check_static_walk(void) {
   assert(steps==model.meshes+1 && !in.workspace && !in.bytes);
   free(in.vertices); free(model.mesh);
 }
+static void translation_track(unsigned char data[52], float first, float last) {
+  memset(data, 0, 52);
+  put(data, 1); /* One LINEAR translation track for node zero. */
+  put(data+12, 1); put(data+16, 2);
+  put_float(data+24, first);
+  put_float(data+36, 1); put_float(data+40, last);
+}
+static void check_unchanged_updates(void) {
+  Fixture f; fixture_init(&f, 2, 10000);
+  DndInstance *in=dnd_instance_find((int)f.token); assert(in);
+  unsigned char tracks[2][52];
+  translation_track(tracks[0], 1, 5); translation_track(tracks[1], 9, 13);
+  DndClip clips[2]={{.duration=1,.tracks=tracks[0]}, {.duration=1,.tracks=tracks[1]}};
+  f.model.clips=2; f.model.clip=clips;
+  int token=(int)f.token;
+  assert(dnd_model_play(token,0,0,0)==0 && in->evaluation==DND_POSE_READY);
+  unsigned warm_bytes=in->bytes;
+  assert(dnd_model_control(token,5,0)==0);
+  flushed_bytes=0;
+  assert(dnd_model_control(token,0,.25f)==0 && !flushed_bytes && !in->time);
+  assert(in->bytes==warm_bytes);
+
+  /* Playback speed does not freeze a crossfade's wall-clock progression. */
+  assert(dnd_model_play(token,1,0,1)==0);
+  flushed_bytes=0;
+  assert(dnd_model_control(token,0,.5f)==0 && flushed_bytes && in->next==1);
+  near(in->global[12],5); near(in->elapsed,.5f);
+  flushed_bytes=0;
+  assert(dnd_model_control(token,0,.5f)==0 && flushed_bytes && in->clip==1 && in->next<0);
+  near(in->global[12],9);
+  flushed_bytes=0;
+  assert(dnd_model_control(token,0,.25f)==0 && !flushed_bytes);
+
+  assert(dnd_model_control(token,5,1)==0);
+  assert(dnd_model_control(token,0,1)==0); near(in->global[12],13);
+  flushed_bytes=0;
+  assert(dnd_model_control(token,0,.25f)==0 && !flushed_bytes && in->time==1);
+  assert(dnd_model_play(token,0,1,0)==0);
+  flushed_bytes=0;
+  assert(dnd_model_control(token,0,1)==0 && !flushed_bytes && !in->time);
+  assert(dnd_model_control(token,0,.25f)==0 && flushed_bytes);
+  near(in->global[12],2);
+  assert(dnd_model_control(token,5,0)==0);
+
+  /* Explicit seeks and node overrides must still refresh cached output. */
+  DndArray *offset=calloc(1,sizeof(*offset)+40); assert(offset);
+  offset->element_size=4; offset->length=10;
+  float *values=(float *)offset->data;
+  values[0]=2; values[6]=values[7]=values[8]=values[9]=1;
+  assert(dnd_model_node_offset(token,0,offset)==0); near(in->global[12],4);
+  flushed_bytes=0;
+  assert(dnd_model_control(token,0,.25f)==0 && !flushed_bytes);
+  assert(dnd_model_node_offset(token,0,NULL)==0); near(in->global[12],2);
+  flushed_bytes=0;
+  assert(dnd_model_control(token,4,.25f)==0 && flushed_bytes);
+  free(offset);
+
+  /* Cold reconstruction restores readiness without advancing playback. */
+  retire(in,2); assert(in->evaluation==DND_POSE_SKIN_RETIRED);
+  DndSkinPrepareProgress p={0}; int rc;
+  do { rc=dnd_model_skin_prepare_step(in,&p,31); } while (!rc);
+  assert(rc==1 && in->evaluation==DND_POSE_READY);
+  flushed_bytes=0;
+  assert(dnd_model_control(token,0,.25f)==0 && !flushed_bytes);
+
+  /* A failed rebuild must retry at the same time after its budget recovers. */
+  dnd_model_drop_vertices(in); unsigned budget=in->budget; in->budget=in->bytes;
+  assert(dnd_model_control(token,0,.25f)==-2 && in->evaluation==DND_POSE_DIRTY);
+  in->budget=budget; flushed_bytes=0;
+  assert(dnd_model_control(token,0,.25f)==0 && flushed_bytes && in->evaluation==DND_POSE_READY);
+  assert(in->bytes==warm_bytes+charged(2*sizeof(DndPose))+charged(2)); /* Retained override caches. */
+
+  /* Reconstruction cannot bless globals left by a failed sample. */
+  put_float(tracks[0]+24,NAN);
+  assert(dnd_model_control(token,4,.25f)==-1 && in->evaluation==DND_POSE_DIRTY);
+  retire(in,2); memset(&p,0,sizeof(p));
+  do { rc=dnd_model_skin_prepare_step(in,&p,31); } while (!rc);
+  assert(rc==1 && in->evaluation==DND_POSE_DIRTY);
+  put_float(tracks[0]+24,1); flushed_bytes=0;
+  assert(dnd_model_control(token,0,.25f)==0 && flushed_bytes && in->evaluation==DND_POSE_READY);
+  near(in->global[12],2);
+  assert(dnd_model_control(token,3,0)==0); near(in->global[12],1);
+  fixture_dispose(&f);
+  puts("Unchanged animation updates skip skin output; fades, overrides, retries and residency remain current.");
+}
 int main(void) {
   check_prepare(1, 257, 1);
   check_prepare(2, 4097, 7);
   check_prepare(256, 65535, 31);
   check_static_walk();
+  check_unchanged_updates();
   puts("Bounded cold skin restore/retire, playback preservation, normals, budgets and rollback passed.");
   return 0;
 }

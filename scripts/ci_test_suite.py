@@ -40,7 +40,10 @@ def main(area):
         build("tools/DolphinDotNet.Compiler/DolphinDotNet.Compiler.csproj")
         build("tests/RefLoadSmoke/RefLoadSmoke.csproj")
         build("tests/LeafSafepointSmoke/LeafSafepointSmoke.csproj")
+        # Includes ReferenceLivenessSmoke and VirtualReachabilitySmoke under native GC stress.
         test("tools/DolphinDotNet.Compiler.Tests")
+        # TextAllocationSmoke exercises AOT; TextAllocationTests checks CLR allocation bounds.
+        run("python3","tests/text_optimizations.py")
         # Numeric and string facade contracts must execute against the
         # GameCube AOT runtime, not locale-sensitive desktop CLR behavior.
         with tempfile.TemporaryDirectory() as tmp:
@@ -191,6 +194,7 @@ def main(area):
         build("tests/GraphicsPhaseTwoSmoke/GraphicsPhaseTwoSmoke.csproj")
         test("tests/TextureStreamingTests")
         test("tests/StreamableTextureTests")
+        test("tests/AssetStreamTests")
         test("tests/EffectCompilerTests")
         with tempfile.TemporaryDirectory() as tmp:
             run("dotnet","run","--project","tests/ModelAssetTests","-c","Release","--",tmp)

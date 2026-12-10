@@ -18,7 +18,8 @@ public sealed class AssetStream : IDisposable
     public static void ResetReadStats()=>NativeGraphics.AssetResetStats();
     public static void CopyReadStats(long[] destination)=>NativeGraphics.AssetSnapshot(destination);
     public static long ReadStat(int kind)=>NativeGraphics.AssetStat(kind);
-    private readonly FileStream stream;
+    private readonly string path;
+    private FileStream? stream;
     private readonly int nativeFile;
     /// <summary>Temporary performance-validation switch. False selects the legacy
     /// managed staging path; native reads are the intended production path.</summary>
@@ -27,17 +28,18 @@ public sealed class AssetStream : IDisposable
     // hardware comparisons establish native reads as the performant way forward,
     // with preserved detail/progress and cancellation/disposal correctness.
     public static bool UseNativeReads {get;set;}=true;
-    // One read is active per stream; reserve its reusable workspace once.
-    private readonly byte[] staging=new byte[8192];
+    // Only the legacy comparison path needs managed staging and a second handle.
+    private byte[]? staging;
     private bool disposed;
     private bool busy;
     public long Length {get;}
     public AssetStream(string path)
     {
         if(path==null)throw new ArgumentNullException("path");
-        stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);
-        try{nativeFile=NativeGraphics.AssetOpen(path);Length=stream.Length;}
-        catch{stream.Dispose();throw;}
+        this.path=Path.GetFullPath(path);
+        nativeFile=NativeGraphics.AssetOpen(this.path);
+        try{Length=NativeGraphics.AssetLength(nativeFile);if(Length<0)throw new IOException("Cannot read asset length.");}
+        catch{NativeGraphics.AssetClose(nativeFile);throw;}
     }
     public Task<int> ReadAtAsync(long offset,NativeBuffer destination,int destinationOffset,int count,CancellationToken cancellationToken=default)
     {
@@ -50,9 +52,15 @@ public sealed class AssetStream : IDisposable
         if(busy)throw new InvalidOperationException("An asset read is already outstanding.");
         if(cancellationToken.IsCancellationRequested){var canceled=new TaskCompletionSource<int>();canceled.SetCanceled();return canceled.Task;}
         if(count==0)return Task.FromResult(0);
+        bool native=UseNativeReads;
+        if(!native&&stream==null){
+            var workspace=new byte[8192];
+            var legacy=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);
+            staging=workspace;stream=legacy;
+        }
         busy=true;
-        var work=new ReadWork(this,offset,destination,destinationOffset,count,cancellationToken);
-        try{Scheduler.PostBackground(work.Step);}
+        ReadWork work;
+        try{work=new ReadWork(this,offset,destination,destinationOffset,count,cancellationToken,native);Scheduler.PostBackground(work.Step);}
         catch{busy=false;throw;}
         return work.Completion.Task;
     }
@@ -62,7 +70,7 @@ public sealed class AssetStream : IDisposable
         disposed=true;
         if(!busy)Close();
     }
-    private void Close(){NativeGraphics.AssetClose(nativeFile);stream.Dispose();}
+    private void Close(){try{NativeGraphics.AssetClose(nativeFile);}finally{stream?.Dispose();}}
     private sealed class ReadWork
     {
         private readonly AssetStream owner;
@@ -72,10 +80,10 @@ public sealed class AssetStream : IDisposable
         private readonly int destinationOffset,count;
         private long offset;
         private int done,pending;
-        private readonly bool native=UseNativeReads;
+        private readonly bool native;
         internal readonly TaskCompletionSource<int> Completion=new TaskCompletionSource<int>();
-        internal ReadWork(AssetStream owner,long offset,NativeBuffer destination,int destinationOffset,int count,CancellationToken cancellation)
-        {this.owner=owner;this.offset=offset;this.destination=destination;this.destinationOffset=destinationOffset;this.count=count;this.cancellation=cancellation;}
+        internal ReadWork(AssetStream owner,long offset,NativeBuffer destination,int destinationOffset,int count,CancellationToken cancellation,bool native)
+        {this.owner=owner;this.offset=offset;this.destination=destination;this.destinationOffset=destinationOffset;this.count=count;this.cancellation=cancellation;this.native=native;}
         internal void Step()
         {
             try
@@ -87,8 +95,8 @@ public sealed class AssetStream : IDisposable
                     pending=NativeGraphics.AssetRead(owner.nativeFile,offset,destination.Token,destinationOffset,count);
                     Scheduler.Post(PublishNative,0);return;
                 }
-                owner.stream.Seek(offset+done,SeekOrigin.Begin);
-                int needed=count-done;if(needed>owner.staging.Length)needed=owner.staging.Length;
+                owner.stream!.Seek(offset+done,SeekOrigin.Begin);
+                int needed=count-done;if(needed>owner.staging!.Length)needed=owner.staging.Length;
                 pending=owner.stream.Read(owner.staging,0,needed);
                 Scheduler.Post(Publish,0);
             }
@@ -105,7 +113,7 @@ public sealed class AssetStream : IDisposable
             {
                 cancellation.ThrowIfCancellationRequested();
                 if(owner.disposed)throw new ObjectDisposedException("AssetStream");
-                if(pending>0){destination.Write(owner.staging,0,destinationOffset+done,pending);done+=pending;}
+                if(pending>0){destination.Write(owner.staging!,0,destinationOffset+done,pending);done+=pending;}
                 if(done==count || pending==0)
                 {
                     int result=done;
