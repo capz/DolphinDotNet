@@ -108,6 +108,17 @@ void dnd_fs_dir_close(int handle);
 DndString *dnd_fs_getcwd(DndManagedHeap *);
 void dnd_fs_setcwd(DndString *path);
 bool dnd_card_mount(int device, DndString *game, DndString *company);
+/* Owned game-scoped mount generation; positive token or -1001 without a lease.
+ * Capture still returns the lease after removal, so a just-mounted managed
+ * handle can release it. Serial reads separately require the device to be current.
+ * Releasing an older generation is a no-op, never an unmount of its replacement. */
+int dnd_card_session(int device);
+int dnd_card_validate_session(int device,int session);
+int dnd_card_release(int device,int session);
+/* fields: 1 Flash ID, 2 container serial, 3 both. Output must be 20 bytes:
+ * Flash ID[12], serial1 big endian[4], serial2 big endian[4]. No partial result.
+ * Returns 0 or the MemoryCardManager error convention; host serials unsupported. */
+int dnd_card_read_serials(int device,int session,int fields,DndArray *output);
 int dnd_card_blocks_io(int device,DndString *name,int operation,int block,int identity,DndArray *data);
 DndArray *dnd_card_read(DndManagedHeap *, int device, DndString *name);
 void dnd_card_write(int device, DndString *name, DndArray *data);

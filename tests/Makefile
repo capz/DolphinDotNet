@@ -268,8 +268,8 @@ test: system_firmware_native_test
 mesh_streams_test: mesh_streams_test.c ../source/draw_resources.c ../include/dnd_mesh_streams.inc
 	$(CC) $(CFLAGS) -ffunction-sections -fdata-sections mesh_streams_test.c ../source/draw_resources.c $(GC_LDFLAGS) -lm -o $@
 
-card_manager_test: card_manager_test.c ../source/card_manager.c
-	$(CC) $(CFLAGS) -DDND_GAMECUBE_STORAGE -Icard_sdk $^ -o $@
+card_manager_test: card_manager_test.c ../source/card_manager.c ../include/dnd_card_serials.inc card_sdk/ogc/system.h
+	$(CC) $(CFLAGS) -DDND_GAMECUBE_STORAGE -Icard_sdk card_manager_test.c ../source/card_manager.c -o $@
 
 full_aa_test: full_aa_test.c ../include/dnd_full_aa.h
 	$(CC) $(CFLAGS) full_aa_test.c -lm -o $@

@@ -18,6 +18,7 @@ static void *card_memalign(size_t alignment,size_t bytes) {
 #define card_memalign memalign
 #endif
 #include <ogc/card.h>
+#include "dnd_card_serials.inc"
 #define STALE -1001
 #define NOT_READY -1002
 #define COPY_PROTECTED -1003
@@ -89,6 +90,17 @@ int dnd_cmgr_stat(int token,int field){
     if(field==5)return MAX_FILES-s->count;
     if(field==2){u32 used=0;for(int i=0;i<s->count;i++){u32 len=s->entries[i].filelen;if(len%BLOCK||len/BLOCK>s->blocks)return VERIFY_FAILED;used+=len/BLOCK;}return used>(u32)(s->blocks-5)?VERIFY_FAILED:(int)(s->blocks-5-used);}
     return STALE;
+}
+int dnd_cmgr_read_serials(int token,int fields,DndArray *output){
+    if(!output||output->element_size!=1||output->length!=20||fields<1||fields>3)return NOT_READY;
+    struct Session *s=find(token);if(!s)return STALE;
+    if(transfer.token)return OCCUPIED;
+    if((fields&2)&&(s->status<0||!s->valid))return NOT_READY;
+    unsigned char result[20];
+    int rc=card_serial_snapshot(channel(s),s->work,fields,&s->removed,result);
+    if(!find(token))return STALE;
+    if(rc<0)return rc;
+    memcpy(output->data,result,sizeof(result));return 0;
 }
 static void put32(unsigned char *p,u32 v){p[0]=(u8)(v>>24);p[1]=(u8)(v>>16);p[2]=(u8)(v>>8);p[3]=(u8)v;}
 /* Read full sectors: libogc mutates card_file.len, and older backends do not
@@ -212,6 +224,7 @@ bool dnd_cmgr_active(int slot){(void)slot;return false;}
 int dnd_cmgr_open(int slot){(void)slot;return -2002;}
 int dnd_cmgr_refresh(int t){(void)t;return -2002;}
 int dnd_cmgr_stat(int t,int f){(void)t;(void)f;return -2002;}
+int dnd_cmgr_read_serials(int t,int f,DndArray *a){(void)t;(void)f;(void)a;return -2002;}
 int dnd_cmgr_entry(int t,int r,int i,DndArray *a){(void)t;(void)r;(void)i;(void)a;return -2002;}
 int dnd_cmgr_icon(int t,int r,int i,int f,DndArray *a){(void)t;(void)r;(void)i;(void)f;(void)a;return -2002;}
 int dnd_cmgr_delete(int t,int r,int i){(void)t;(void)r;(void)i;return -2002;}

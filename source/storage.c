@@ -84,6 +84,7 @@ void dnd_storage_auto_defrag_set_min_size(int minimum) {
 /* Keep backing mounted while its ISO is presented through dvd:/ */
 static int iso_source_device = -1;
 static unsigned card_users[2];
+static int card_sessions[2],next_card_session=1;
 #ifndef DND_GAMECUBE_STORAGE
 static char roots[7][PATH_CAP];
 #endif
@@ -128,6 +129,8 @@ bool dnd_gc_mount_disc_image(const char *path);
 int dnd_gc_select_gcloader_disc_image(const char *path);
 void dnd_gc_unmount(int device);
 bool dnd_gc_card_mount(int device, const char *game, const char *company);
+bool dnd_gc_card_current(int device);
+int dnd_gc_card_read_serials(int device,int fields,unsigned char output[20]);
 int dnd_gc_card_metadata(int device, const char *name, bool metadata,
                          bool banner, bool icon);
 int dnd_gc_card_read(int device, const char *name, void *data, int capacity);
@@ -536,6 +539,7 @@ void dnd_storage_unmount(int d) {
   }
 #endif
   mounted[d] = false;
+  if(d==4||d==5)card_sessions[d-4]=0;
   mount_record_unmounted(d);
   if (d == 3) iso_source_device = -1;
 }
@@ -1501,6 +1505,40 @@ void dnd_fs_setcwd(DndString *path) {
 }
 
 static char card_game[2][5], card_company[2][3];
+static bool card_current(int d) {
+  if(d<4||d>5||!mounted[d]||card_sessions[d-4]<=0)return false;
+#ifdef DND_GAMECUBE_STORAGE
+  if(!dnd_gc_card_current(d))return false;
+#endif
+  return true;
+}
+int dnd_card_session(int d) {
+  storage_barrier();
+  return d>=4&&d<=5&&mounted[d]&&card_sessions[d-4]>0?card_sessions[d-4]:-1001;
+}
+int dnd_card_validate_session(int d,int session) {
+  storage_barrier();
+  return card_current(d)&&session>0&&card_sessions[d-4]==session?0:-1001;
+}
+int dnd_card_release(int d,int session) {
+  storage_barrier();
+  if(d<4||d>5||session<=0||card_sessions[d-4]!=session)return 0;
+  dnd_storage_unmount(d);return 0;
+}
+int dnd_card_read_serials(int d,int session,int fields,DndArray *output) {
+  storage_barrier();
+  if(!output||output->element_size!=1||output->length!=20||fields<1||fields>3)return -1002;
+  if(!card_current(d)||session<=0||card_sessions[d-4]!=session)return -1001;
+#ifdef DND_GAMECUBE_STORAGE
+  unsigned char result[20];
+  int rc=dnd_gc_card_read_serials(d,fields,result);
+  if(!card_current(d)||card_sessions[d-4]!=session)return -1001;
+  if(rc<0)return rc;
+  memcpy(output->data,result,sizeof(result));return 0;
+#else
+  return -2002;
+#endif
+}
 static bool card_arguments(int d, DndString *name, char out[PATH_CAP]) {
   if (!valid_device(d))
     return false;
@@ -1559,14 +1597,21 @@ bool dnd_card_mount(int d, DndString *game, DndString *company) {
       return false;
     }
   int slot = d - 4;
+  if(mounted[d]&&!card_current(d)) {
+    /* A detached old generation cannot be shared with a replacement card.
+     * Drop all old leases; their token-bound Dispose calls become no-ops. */
+    card_users[slot]=0;dnd_storage_unmount(d);
+  }
   if (mounted[d]) {
     if (strcmp(g, card_game[slot]) || strcmp(c, card_company[slot])) {
       fail(EBUSY, "Card already mounted for a different identity.");
       return false;
     }
+    if(card_users[slot]==UINT_MAX){fail(EBUSY,"Too many mounted card handles.");return false;}
     card_users[slot]++;
     return true;
   }
+  if(next_card_session==INT_MAX){fail(EBUSY,"Memory card session space exhausted.");return false;}
 #ifdef DND_GAMECUBE_STORAGE
   mounted[d] = dnd_gc_card_mount(d, g, c);
 #else
@@ -1585,6 +1630,7 @@ bool dnd_card_mount(int d, DndString *game, DndString *company) {
     strcpy(card_game[slot], g);
     strcpy(card_company[slot], c);
     card_users[slot] = 1;
+    card_sessions[slot] = next_card_session++;
   }
   return mounted[d];
 }

@@ -78,6 +78,7 @@ def main(area):
     elif area=="storage":
         build("tools/DolphinDotNet.Compiler/DolphinDotNet.Compiler.csproj")
         test("tests/CardRecordStoreTests")
+        test("tests/MemoryCardSerialTests")
         with tempfile.TemporaryDirectory() as tmp:
             aot("tests/CardRecordStoreSmoke/CardRecordStoreSmoke.csproj",Path(tmp)/"card-record-store.c")
             binary=Path(tmp)/"card-blocks"

@@ -58,6 +58,20 @@ public sealed class MemoryCardManager : IDisposable
     public int FreeBlocks {get{Alive();return Check(NativeStorage.CardManagerStat(token,2));}}
     public int TotalBlocks {get{Alive();return Check(NativeStorage.CardManagerStat(token,3));}}
     public int FreeEntries {get{Alive();return Check(NativeStorage.CardManagerStat(token,5));}}
+    private byte[] ReadSerialData(int fields)
+    {
+        Alive();var bytes=new byte[MemoryCardSerials.NativeBytes];
+        Check(NativeStorage.CardManagerReadSerials(token,fields,bytes));return bytes;
+    }
+    /// <summary>Read the device flash ID for this manager's mounted card.
+    /// No formatting or save-file mutation occurs.</summary>
+    public MemoryCardFlashId ReadDeviceSerial()=>MemoryCardFlashId.FromBytes(ReadSerialData(1));
+    /// <summary>Read the formatted-container serial. The card must have a
+    /// readable header; this operation never formats an unready card.</summary>
+    public ulong ReadContainerSerial()=>MemoryCardSerials.ContainerFromNative(ReadSerialData(2));
+    /// <summary>Read both serials as one snapshot of this mounted card.
+    /// Serial reads obey the same application-executor ownership as other operations.</summary>
+    public MemoryCardSerials ReadSerials()=>MemoryCardSerials.FromNative(ReadSerialData(3));
     public void Refresh(){Alive();Check(NativeStorage.CardManagerRefresh(token));revision=Check(NativeStorage.CardManagerStat(token,4));}
     public ManagedCardSave[] ReadPage(int start,int maximum=6)
     {
@@ -90,7 +104,7 @@ public sealed class MemoryCardManager : IDisposable
         if(result==-1007)throw new IOException("Source retained. A partial destination could not be safely removed; inspect the destination card.");
         if(result==-1008)throw new MemoryCardCommittedException();
         if(result==-2001)throw new OutOfMemoryException();
-        if(result==-2002)throw new PlatformNotSupportedException("Card management requires a GameCube native build.");
+        if(result==-2002)throw new PlatformNotSupportedException("This memory card operation requires a supported GameCube native backend.");
         if(result==-8)throw new IOException("Memory card has no free directory entries.");
         if(result==-9)throw new IOException("Memory card has no free blocks.");
         if(result==-7)throw new IOException("A save with the same name and game identity already exists. Nothing was overwritten.");
