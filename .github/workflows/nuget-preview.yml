@@ -119,7 +119,7 @@ jobs:
           done
 
       - name: Verify published packages restore
-        timeout-minutes: 6
+        timeout-minutes: 17
         env:
           PUBLISHED_SDK_VERSION: ${{ needs.verify.outputs.version }}
         run: |
@@ -132,14 +132,26 @@ jobs:
               project.write_text('<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="DolphinDotNet.GameCube" Version="[' + version + ']" /></ItemGroup></Project>')
               config = root / 'NuGet.Config'
               config.write_text('<configuration><packageSources><clear /><add key="nuget.org" value="https://api.nuget.org/v3/index.json" /></packageSources></configuration>')
-              for attempt in range(10):
-                  result = subprocess.run(['dotnet', 'restore', str(project), '--configfile', str(config), '--packages', str(root / 'packages'), '--use-lock-file', '--no-cache', '--force-evaluate'], text=True, capture_output=True, timeout=30)
-                  if result.returncode == 0:
-                      break
-                  print(result.stdout[-2000:] + result.stderr[-2000:], flush=True)
-                  if attempt == 9:
-                      raise RuntimeError('Published SDK packages did not become restorable')
-                  time.sleep(5)
+              # NuGet.org validates and indexes packages asynchronously after accepting a push.
+              deadline = time.monotonic() + 15 * 60
+              while True:
+                  try:
+                      result = subprocess.run(
+                          ['dotnet', 'restore', str(project), '--configfile', str(config),
+                           '--packages', str(root / 'packages'), '--use-lock-file',
+                           '--no-cache', '--force-evaluate'],
+                          text=True, capture_output=True, timeout=30,
+                      )
+                  except subprocess.TimeoutExpired:
+                      print('Published SDK restore attempt timed out', flush=True)
+                  else:
+                      if result.returncode == 0:
+                          break
+                      print(result.stdout[-2000:] + result.stderr[-2000:], flush=True)
+                  remaining = deadline - time.monotonic()
+                  if remaining <= 0:
+                      raise RuntimeError(f'Published SDK {version} did not become restorable within 15 minutes')
+                  time.sleep(min(15, remaining))
               locked = json.loads((root / 'packages.lock.json').read_text())['dependencies']['net8.0']
               hashes = {}
               for name in ('DolphinDotNet.Core', 'DolphinDotNet.GameCube'):
