@@ -17,14 +17,16 @@ public sealed partial class Texture2D
     /// game-authored texture animation are not reproduced.</summary>
     public static Texture2D FromBti(byte[] data, bool linear = false)
     {
-        var image = BtiTexture.Read(data);
+        var image = BtiTexture.ReadInfo(data);
         if (image.Width < 4 || image.Height < 4)
             throw new InvalidDataException("Native Texture2D requires at least 4x4 pixels.");
-        var native = BtiTexture.CreateNativePackage(data);
+        bool powerOfTwo = (image.Width & (image.Width - 1)) == 0 &&
+            (image.Height & (image.Height - 1)) == 0;
+        var native = powerOfTwo ? BtiTexture.CreateNativePackage(data) : null;
         // Preserve all supported source mips when DNTX permits. Indexed
         // mips use RGBA8, while non-power-of-two textures fall back to base RGBA.
         var texture = native != null ? FromPackage(native, linear) :
-            Create(image.Width, image.Height, image.Rgba, linear);
+            Create(image.Width, image.Height, BtiTexture.Read(data).Rgba, linear);
         try
         {
             // BTI 0x1A is signed, scaled by 1/100 for GX LOD bias.

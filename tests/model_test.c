@@ -562,7 +562,11 @@ int main(int argc, char **argv) {
   assert(gx_model&&gx_model->materials==2&&gx_model->material[1].secondary>=0&&gx_model->material[1].combiner==2);
   unsigned char *bad_gx=malloc(gx_model->length);assert(bad_gx);
   for(int invalid=0;invalid<3;invalid++){
-    memcpy(bad_gx,gx_model->package,gx_model->length);
+    for(unsigned offset=0;offset<gx_model->length;) {
+      unsigned bytes=gx_model->length-offset;if(bytes>buffer->length)bytes=buffer->length;
+      assert(dnd_model_copy(imported_gx,(int)offset,buffer,(int)bytes,0)==0);
+      memcpy(bad_gx+offset,buffer->data,bytes);offset+=bytes;
+    }
     unsigned off=dnd_model_u32(bad_gx+52),size=dnd_model_u32(bad_gx+56);
     unsigned at=off+4+40;
     if(invalid==0)put(bad_gx+at+32,9999); // out-of-range second texture

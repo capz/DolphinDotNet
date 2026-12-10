@@ -36,67 +36,53 @@ static bool invalid(bool encode) {
                       "Invalid text encoding sequence.");
   return true;
 }
-DndArray *dnd_text_encode(DndManagedHeap *h, DndString *s, int code,
-                          bool strict) {
-  if (!s) {
-    dnd_exception_throw(DND_EXCEPTION_ARGUMENT_NULL, "Null text.");
-    return NULL;
-  }
-  if (code != 65001 && code != 1200 && code != 1201 && code != 20127 &&
-      code != 28591) {
-    dnd_exception_throw(DND_EXCEPTION_NOT_SUPPORTED,
-                        "Encoding is unavailable.");
-    return NULL;
-  }
-  if (s->length > INT_MAX / 4) {
-    dnd_exception_throw(DND_EXCEPTION_OUT_OF_MEMORY, "Text is too large.");
-    return NULL;
-  }
-  size_t capacity = (size_t)s->length * 4 + 1;
-  uint8_t *bytes = malloc(capacity);
-  if (!bytes) {
-    dnd_exception_throw(DND_EXCEPTION_OUT_OF_MEMORY,
-                        "Encoding buffer allocation failed.");
-    return NULL;
-  }
+/* Both passes share the same conversion state machine, including replacement
+ * consumption. The counting pass validates strict input before allocation. */
+static bool encoding_available(int code) {
+  if (code == 65001 || code == 1200 || code == 1201 || code == 20127 || code == 28591)
+    return true;
+  dnd_exception_throw(DND_EXCEPTION_NOT_SUPPORTED, "Encoding is unavailable.");
+  return false;
+}
+static bool encode_units(const uint16_t *chars, uint32_t length, int code,
+                         bool strict, uint8_t *bytes, size_t *written) {
+#define PUT_BYTE(value) do { if (bytes) bytes[n] = (value); n++; } while (0)
   size_t n = 0;
-  for (uint32_t i = 0; i < s->length; i++) {
-    uint32_t cp = s->chars[i];
+  for (uint32_t i = 0; i < length; i++) {
+    uint32_t cp = chars[i];
     if (cp >= 0xd800 && cp <= 0xdbff) {
-      if (i + 1 < s->length && s->chars[i + 1] >= 0xdc00 &&
-          s->chars[i + 1] <= 0xdfff) {
-        cp = 0x10000 + ((cp - 0xd800) << 10) + (s->chars[++i] - 0xdc00);
+      if (i + 1 < length && chars[i + 1] >= 0xdc00 &&
+          chars[i + 1] <= 0xdfff) {
+        cp = 0x10000 + ((cp - 0xd800) << 10) + (chars[++i] - 0xdc00);
       } else {
         if (strict) {
-          free(bytes);
           invalid(true);
-          return NULL;
+          return false;
         }
         cp = 0xfffd;
       }
     } else if (cp >= 0xdc00 && cp <= 0xdfff) {
       if (strict) {
-        free(bytes);
         invalid(true);
-        return NULL;
+        return false;
       }
       cp = 0xfffd;
     }
     if (code == 65001) {
       if (cp < 0x80)
-        bytes[n++] = (uint8_t)cp;
+        PUT_BYTE((uint8_t)cp);
       else if (cp < 0x800) {
-        bytes[n++] = (uint8_t)(0xc0 | (cp >> 6));
-        bytes[n++] = (uint8_t)(0x80 | (cp & 63));
+        PUT_BYTE((uint8_t)(0xc0 | (cp >> 6)));
+        PUT_BYTE((uint8_t)(0x80 | (cp & 63)));
       } else if (cp < 0x10000) {
-        bytes[n++] = (uint8_t)(0xe0 | (cp >> 12));
-        bytes[n++] = (uint8_t)(0x80 | ((cp >> 6) & 63));
-        bytes[n++] = (uint8_t)(0x80 | (cp & 63));
+        PUT_BYTE((uint8_t)(0xe0 | (cp >> 12)));
+        PUT_BYTE((uint8_t)(0x80 | ((cp >> 6) & 63)));
+        PUT_BYTE((uint8_t)(0x80 | (cp & 63)));
       } else {
-        bytes[n++] = (uint8_t)(0xf0 | (cp >> 18));
-        bytes[n++] = (uint8_t)(0x80 | ((cp >> 12) & 63));
-        bytes[n++] = (uint8_t)(0x80 | ((cp >> 6) & 63));
-        bytes[n++] = (uint8_t)(0x80 | (cp & 63));
+        PUT_BYTE((uint8_t)(0xf0 | (cp >> 18)));
+        PUT_BYTE((uint8_t)(0x80 | ((cp >> 12) & 63)));
+        PUT_BYTE((uint8_t)(0x80 | ((cp >> 6) & 63)));
+        PUT_BYTE((uint8_t)(0x80 | (cp & 63)));
       }
     } else if (code == 1200 || code == 1201) {
       uint16_t units[2];
@@ -109,50 +95,28 @@ DndArray *dnd_text_encode(DndManagedHeap *h, DndString *s, int code,
       } else
         units[0] = (uint16_t)cp;
       for (unsigned j = 0; j < c; j++) {
-        bytes[n++] = (uint8_t)(code == 1200 ? units[j] : units[j] >> 8);
-        bytes[n++] = (uint8_t)(code == 1200 ? units[j] >> 8 : units[j]);
+        PUT_BYTE((uint8_t)(code == 1200 ? units[j] : units[j] >> 8));
+        PUT_BYTE((uint8_t)(code == 1200 ? units[j] >> 8 : units[j]));
       }
     } else {
       uint32_t max = code == 20127 ? 127 : 255;
       if (cp > max) {
         if (strict) {
-          free(bytes);
           invalid(true);
-          return NULL;
+          return false;
         }
         cp = '?';
       }
-      bytes[n++] = (uint8_t)cp;
+      PUT_BYTE((uint8_t)cp);
     }
   }
-  DndObject **slots[] = {(DndObject **)&s};
-  DndGcFrame frame;
-  dnd_gc_frame_push(&frame, slots, 1);
-  DndArray *a =
-      dnd_managed_array_new_typed(h, (uint32_t)n, 1, &DND_TYPE_BYTE, false);
-  if (a && n)
-    memcpy(a->data, bytes, n);
-  dnd_gc_frame_pop(&frame);
-  free(bytes);
-  return a;
+  *written = n;
+#undef PUT_BYTE
+  return true;
 }
-DndString *dnd_text_decode(DndManagedHeap *h, DndArray *a, int offset,
-                           int count, int code, bool strict) {
-  if (!range(a, offset, count, 1))
-    return NULL;
-  if (code != 65001 && code != 1200 && code != 1201 && code != 20127 &&
-      code != 28591) {
-    dnd_exception_throw(DND_EXCEPTION_NOT_SUPPORTED,
-                        "Encoding is unavailable.");
-    return NULL;
-  }
-  uint16_t *chars = malloc(((size_t)count + 1) * 2);
-  if (!chars) {
-    dnd_exception_throw(DND_EXCEPTION_OUT_OF_MEMORY,
-                        "Decoding buffer allocation failed.");
-    return NULL;
-  }
-  const uint8_t *p = a->data + offset;
+static bool decode_units(const uint8_t *p, int count, int code, bool strict,
+                         uint16_t *chars, size_t *written) {
+#define PUT_UNIT(value) do { if (chars) chars[n] = (value); n++; } while (0)
   size_t pos = 0, n = 0;
   while (pos < (size_t)count) {
     uint32_t cp = p[pos++];
@@ -206,23 +170,132 @@ DndString *dnd_text_decode(DndManagedHeap *h, DndArray *a, int offset,
     }
     if (bad) {
       if (strict) {
-        free(chars);
         invalid(false);
-        return NULL;
+        return false;
       }
       cp = code == 20127 ? '?' : 0xfffd;
     }
     if (cp <= 0xffff)
-      chars[n++] = (uint16_t)cp;
+      PUT_UNIT((uint16_t)cp);
     else {
       cp -= 0x10000;
-      chars[n++] = (uint16_t)(0xd800 + (cp >> 10));
-      chars[n++] = (uint16_t)(0xdc00 + (cp & 1023));
+      PUT_UNIT((uint16_t)(0xd800 + (cp >> 10)));
+      PUT_UNIT((uint16_t)(0xdc00 + (cp & 1023)));
     }
   }
-  DndString *s = dnd_string_from_utf16(h, chars, (uint32_t)n);
-  free(chars);
+  *written = n;
+#undef PUT_UNIT
+  return true;
+}
+DndArray *dnd_text_encode(DndManagedHeap *h, DndString *s, int code,
+                          bool strict) {
+  if (!s) {
+    dnd_exception_throw(DND_EXCEPTION_ARGUMENT_NULL, "Null text.");
+    return NULL;
+  }
+  if (!encoding_available(code)) return NULL;
+  if (s->length > INT_MAX / 4) {
+    dnd_exception_throw(DND_EXCEPTION_OUT_OF_MEMORY, "Text is too large.");
+    return NULL;
+  }
+  size_t n;
+  if (!encode_units(s->chars, s->length, code, strict, NULL, &n)) return NULL;
+  DndObject **slots[] = {(DndObject **)&s};
+  DndGcFrame frame;
+  dnd_gc_frame_push(&frame, slots, 1);
+  DndArray *a = dnd_managed_array_new_typed(h, (uint32_t)n, 1, &DND_TYPE_BYTE, false);
+  if (a) encode_units(s->chars, s->length, code, strict, a->data, &n);
+  dnd_gc_frame_pop(&frame);
+  return a;
+}
+DndString *dnd_text_decode(DndManagedHeap *h, DndArray *a, int offset,
+                           int count, int code, bool strict) {
+  if (!range(a, offset, count, 1) || !encoding_available(code)) return NULL;
+  size_t n;
+  if (!decode_units(a->data + offset, count, code, strict, NULL, &n)) return NULL;
+  DndObject **slots[] = {(DndObject **)&a};
+  DndGcFrame frame;
+  dnd_gc_frame_push(&frame, slots, 1);
+  DndString *s = dnd_string_repeat(h, 0, (int)n);
+  if (s) decode_units(a->data + offset, count, code, strict, s->chars, &n);
+  dnd_gc_frame_pop(&frame);
   return s;
+}
+
+static bool string_range(DndString *s, int offset, int count) {
+  if (!s) {
+    dnd_exception_throw(DND_EXCEPTION_ARGUMENT_NULL, "Null text.");
+    return false;
+  }
+  if (offset < 0 || count < 0 || (uint32_t)offset > s->length ||
+      (uint32_t)count > s->length - (uint32_t)offset) {
+    dnd_exception_throw(DND_EXCEPTION_ARGUMENT_OUT_OF_RANGE, "Invalid text range.");
+    return false;
+  }
+  return true;
+}
+int dnd_text_byte_count(DndString *s, int code, bool strict) {
+  if (!s) { dnd_exception_throw(DND_EXCEPTION_ARGUMENT_NULL, "Null text."); return 0; }
+  if (!encoding_available(code)) return 0;
+  if (s->length > INT_MAX / 4) {
+    dnd_exception_throw(DND_EXCEPTION_OUT_OF_MEMORY, "Text is too large."); return 0;
+  }
+  size_t n;
+  return encode_units(s->chars, s->length, code, strict, NULL, &n) ? (int)n : 0;
+}
+int dnd_text_chars_byte_count(DndArray *a, int offset, int count, int code, bool strict) {
+  if (!range(a, offset, count, 2) || !encoding_available(code)) return 0;
+  if (count > INT_MAX / 4) {
+    dnd_exception_throw(DND_EXCEPTION_OUT_OF_MEMORY, "Text is too large."); return 0;
+  }
+  size_t n;
+  return encode_units((uint16_t *)a->data + offset, (uint32_t)count, code, strict, NULL, &n) ? (int)n : 0;
+}
+DndArray *dnd_text_encode_chars(DndManagedHeap *h, DndArray *a, int offset, int count,
+                                int code, bool strict) {
+  int n = dnd_text_chars_byte_count(a, offset, count, code, strict);
+  if (dnd_exception_pending()) return NULL;
+  DndObject **slots[] = {(DndObject **)&a};
+  DndGcFrame frame;
+  dnd_gc_frame_push(&frame, slots, 1);
+  DndArray *result = dnd_managed_array_new_typed(h, (uint32_t)n, 1, &DND_TYPE_BYTE, false);
+  size_t written;
+  if (result) encode_units((uint16_t *)a->data + offset, (uint32_t)count,
+                            code, strict, result->data, &written);
+  dnd_gc_frame_pop(&frame);
+  return result;
+}
+int dnd_text_encode_into(DndString *s, int offset, int count, DndArray *bytes,
+                         int byte_offset, int code, bool strict) {
+  if (!string_range(s, offset, count) || !encoding_available(code)) return 0;
+  if (count > INT_MAX / 4) {
+    dnd_exception_throw(DND_EXCEPTION_OUT_OF_MEMORY, "Text is too large."); return 0;
+  }
+  size_t n;
+  if (!encode_units(s->chars + offset, (uint32_t)count, code, strict, NULL, &n) ||
+      !range(bytes, byte_offset, (int)n, 1)) return 0;
+  encode_units(s->chars + offset, (uint32_t)count, code, strict,
+                bytes->data + byte_offset, &n);
+  return (int)n;
+}
+int dnd_text_char_count(DndArray *a, int offset, int count, int code, bool strict) {
+  if (!range(a, offset, count, 1) || !encoding_available(code)) return 0;
+  size_t n;
+  return decode_units(a->data + offset, count, code, strict, NULL, &n) ? (int)n : 0;
+}
+DndArray *dnd_text_decode_chars(DndManagedHeap *h, DndArray *a, int offset, int count,
+                                int code, bool strict) {
+  int n = dnd_text_char_count(a, offset, count, code, strict);
+  if (dnd_exception_pending()) return NULL;
+  DndObject **slots[] = {(DndObject **)&a};
+  DndGcFrame frame;
+  dnd_gc_frame_push(&frame, slots, 1);
+  DndArray *result = dnd_managed_array_new_typed(h, (uint32_t)n, 2, &DND_TYPE_CHAR, false);
+  size_t written;
+  if (result) decode_units(a->data + offset, count, code, strict,
+                            (uint16_t *)result->data, &written);
+  dnd_gc_frame_pop(&frame);
+  return result;
 }
 
 #include "dnd_unicode_upper.h"

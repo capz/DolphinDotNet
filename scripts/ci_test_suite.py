@@ -40,7 +40,11 @@ def main(area):
         build("tools/DolphinDotNet.Compiler/DolphinDotNet.Compiler.csproj")
         build("tests/RefLoadSmoke/RefLoadSmoke.csproj")
         build("tests/LeafSafepointSmoke/LeafSafepointSmoke.csproj")
+        # Includes ReferenceLivenessSmoke, VirtualReachabilitySmoke and
+        # FrameworkDisposeSmoke under native GC stress.
         test("tools/DolphinDotNet.Compiler.Tests")
+        # TextAllocationSmoke exercises AOT; TextAllocationTests checks CLR allocation bounds.
+        run("python3","tests/text_optimizations.py")
         # Numeric and string facade contracts must execute against the
         # GameCube AOT runtime, not locale-sensitive desktop CLR behavior.
         with tempfile.TemporaryDirectory() as tmp:
@@ -82,7 +86,7 @@ def main(area):
         test("tests/AramQueueTests")
         run("python3","scripts/ci_aram.py") # AramSmoke + AramBrokerSmoke, AOT/runtime and GC stress
         build("tests/MountRegistrySmoke/MountRegistrySmoke.csproj")
-        run("python3","tests/storage_mounts.py")
+        run("python3","tests/storage_mounts.py") # AssetStreamSmoke: production native/legacy reads and handle ownership.
         run("python3","tests/storage_launch_content.py") # StorageLaunchContentSmoke: real AOT resolver and mount ownership cases.
         run("python3","tests/gcloader_select.py") # GcLoaderSelectSmoke: native preconditions + AOT/GC stress
         run("python3","tests/fatfs_depth.py")
@@ -191,6 +195,7 @@ def main(area):
         build("tests/GraphicsPhaseTwoSmoke/GraphicsPhaseTwoSmoke.csproj")
         test("tests/TextureStreamingTests")
         test("tests/StreamableTextureTests")
+        test("tests/AssetStreamTests")
         test("tests/EffectCompilerTests")
         with tempfile.TemporaryDirectory() as tmp:
             run("dotnet","run","--project","tests/ModelAssetTests","-c","Release","--",tmp)

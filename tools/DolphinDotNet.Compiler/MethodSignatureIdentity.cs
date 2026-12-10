@@ -7,9 +7,9 @@ namespace DolphinDotNet.Compiler;
 // matching a game assembly's override to a framework assembly's virtual slot.
 internal sealed class MethodSignatureIdentity : ISignatureTypeProvider<string, object?>
 {
-    internal static bool Matches(MethodModel left, MethodModel right, CompilationModel model)
+    internal static bool Matches(MethodModel left, MethodModel right, CompilationModel model,bool compareName=true)
     {
-        if (left.Key.Name!=right.Key.Name || left.ParameterCount!=right.ParameterCount) return false;
+        if ((compareName&&left.Key.Name!=right.Key.Name) || left.ParameterCount!=right.ParameterCount) return false;
         if (left.AssemblyName==right.AssemblyName && left.Key.Signature==right.Key.Signature) return true;
         if (left.Handle.IsNil || right.Handle.IsNil) return false;
         var provider=new MethodSignatureIdentity();

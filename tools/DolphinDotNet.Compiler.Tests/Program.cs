@@ -295,6 +295,10 @@ if (identityDefinitions != 4)
     throw new Exception($"Expected type-aware Identity specializations, found {identityDefinitions}.");
 if (!genericGenerated.Split('\n').Any(line => line.Contains("Program_Identity", StringComparison.Ordinal) && line.Contains("int64_t", StringComparison.Ordinal)))
     throw new Exception("Wide generic specialization did not emit a 64-bit ABI.");
+var genericHost=genericOutput+".host";
+Run("cc",$"-pthread -O2 -std=c11 -I\"{Path.Combine(root,"include")}\" \"{genericOutput}\" \"{Path.Combine(root,"tests/generic_sharing_value_host.c")}\" \"{Path.Combine(root,"source/managed_runtime.c")}\" \"{Path.Combine(root,"source/async_runtime.c")}\" \"{Path.Combine(root,"source/numeric.c")}\" \"{Path.Combine(root,"source/text.c")}\" -lm -o \"{genericHost}\"");
+Run(genericHost,"");Run(genericHost,"gc-stress");
+File.Delete(genericHost);
 File.Delete(genericObject);
 File.Delete(genericOutput);
 // ldobj !!T must dereference reference/scalar slots; only aggregate values
@@ -333,6 +337,49 @@ try
     }
 }
 finally {Directory.Delete(refTemp,true);}
+
+// Keep dead temporary/local roots from exhausting a constrained managed heap,
+// and keep unused virtual async methods out of synchronous entry points.
+var performanceTemp=Path.Combine(Path.GetTempPath(),$"dnd-reference-reachability-{Guid.NewGuid():N}");
+Directory.CreateDirectory(performanceTemp);
+try
+{
+    foreach(var fixture in new[]{"ReferenceLivenessSmoke","VirtualReachabilitySmoke","FrameworkDisposeSmoke"})
+    foreach(var configuration in new[]{"Debug","Release"})
+    {
+        var fixtureProject=Path.Combine(root,$"tests/{fixture}/{fixture}.csproj");
+        Run("dotnet",$"build \"{fixtureProject}\" -c {configuration} -p:DndBuildNative=false");
+        var fixtureDll=Path.Combine(root,$"tests/{fixture}/bin/{configuration}/net8.0/{fixture}.dll");
+        var fixtureC=Path.Combine(performanceTemp,fixture+configuration+".c");
+        var fixtureHost=Path.Combine(performanceTemp,fixture+configuration);
+        Run("dotnet",$"run --project \"{compiler}\" -- --aot \"{fixtureDll}\" \"{fixtureC}\"");
+        if(fixture=="VirtualReachabilitySmoke"&&File.ReadAllText(fixtureC).Contains("dnd_async_start(",StringComparison.Ordinal))
+            throw new Exception("Synchronous virtual/stream calls retained the unused async service.");
+        if(fixture=="ReferenceLivenessSmoke")
+        {
+            var emitted=File.ReadAllText(fixtureC);
+            foreach(var receiver in new[]{("Holder","AllocateAndRead"),("EmptyReceiver","Allocate")})
+            {
+                var match=System.Text.RegularExpressions.Regex.Match(emitted,
+                    @"^intptr_t dnd_value_ReferenceLivenessSmoke_"+receiver.Item1+"_"+receiver.Item2+@"_[0-9a-f]+\([^;\n]*\) \{\n(?<body>.*?)^\}",
+                    System.Text.RegularExpressions.RegexOptions.Multiline|System.Text.RegularExpressions.RegexOptions.Singleline);
+                if(!match.Success)throw new Exception("Missing value receiver fixture: "+receiver);
+                var body=match.Groups["body"].Value;
+                if(body.Contains("(DndObject**)&a0",StringComparison.Ordinal))throw new Exception("Value-type payload receiver is registered as an object root.");
+                foreach(System.Text.RegularExpressions.Match load in System.Text.RegularExpressions.Regex.Matches(body,@"v(?<id>[0-9]+) = a0;"))
+                    if(body.Contains("(DndObject**)&v"+load.Groups["id"].Value+",",StringComparison.Ordinal)||body.Contains("(DndObject**)&v"+load.Groups["id"].Value+" }",StringComparison.Ordinal))
+                        throw new Exception("Value-type receiver temporary is registered as an object root.");
+                if(receiver.Item1=="Holder"&&!body.Contains("(DndObject**)(a0+",StringComparison.Ordinal))
+                    throw new Exception("Value-type embedded reference roots were omitted.");
+            }
+        }
+        var host=fixture=="ReferenceLivenessSmoke"?"reference_liveness_host.c":"generic_sharing_value_host.c";
+        Run("cc",$"-pthread -O2 -std=c11 -I\"{Path.Combine(root,"include")}\" \"{fixtureC}\" \"{Path.Combine(root,"tests",host)}\" \"{Path.Combine(root,"source/managed_runtime.c")}\" \"{Path.Combine(root,"source/async_runtime.c")}\" \"{Path.Combine(root,"source/numeric.c")}\" \"{Path.Combine(root,"source/text.c")}\" -lm -o \"{fixtureHost}\"");
+        Run(fixtureHost,"");
+        if(fixture!="ReferenceLivenessSmoke")Run(fixtureHost,"gc-stress");
+    }
+}
+finally {Directory.Delete(performanceTemp,true);}
 Console.WriteLine("DolphinDotNet compiler integration test passed.");
 
 static void Run(string file, string args)

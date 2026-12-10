@@ -41,12 +41,15 @@ typedef struct {
   unsigned width, height, levels, size;
   int wrap_s, wrap_t, linear, cache;
   unsigned hash; /* Retained immutable content hash for sliced cache restore. */
+  /* The public DNMD snapshot retains its original layout while resident
+   * storage omits pixels already owned by the shared texture cache. */
+  unsigned package_offset, compact_offset;
   void *data;
 } DndTexture;
 struct DndModelResidency;
 typedef struct {
   int token, file, refs;
-  bool closed, ready, restoring;
+  bool closed, ready, restoring, package_compact;
   unsigned budget, bytes, length, position, hash;
   unsigned char *package, *staged;
   unsigned nodes, meshes, materials, textures, skins, clips;
@@ -62,9 +65,13 @@ typedef struct {
   unsigned char residency_digest[32];
   bool residency_digest_valid, residency_offsets, residency_disabled;
 } DndModel;
+/* Retirement preserves sampled/global pose validity, unlike a failed evaluate.
+ * Reconstruction may restore READY only from that retained-global state. */
+enum { DND_POSE_DIRTY, DND_POSE_READY, DND_POSE_SKIN_RETIRED };
 typedef struct {
   int token, clip, next;
   bool loop, next_loop, paused;
+  unsigned char evaluation;
   float time, next_time, speed, fade, elapsed;
   DndModel *model;
   unsigned budget, bytes;
