@@ -43,7 +43,7 @@ internal static class AotCompiler
                 var cil=CilDecoder.Decode(ilBytes);
                 var cfg=CilControlFlowGraph.Build(cil,body.ExceptionRegions);
                 var localStorage=ReadLocalStorage(assembly,method,model);
-                var argumentKinds=(method.IsStatic?Array.Empty<CilStackKind>():new[]{CilStackKind.ObjectReference}).Concat(method.Abi?.Parameters??Array.Empty<CilStackKind>()).ToArray();
+                var argumentKinds=(method.IsStatic?Array.Empty<CilStackKind>():new[]{model.Types[method.Key.TypeName].IsValueType?CilStackKind.ManagedPointer:CilStackKind.ObjectReference}).Concat(method.Abi?.Parameters??Array.Empty<CilStackKind>()).ToArray();
                 CilStackAnalysis stackAnalysis;try{stackAnalysis=CilStackAnalyzer.Analyze(cfg,i=>ResolveCallEffect(assembly.Metadata,model,i,method),method.ReturnsValue,body.ExceptionRegions,argumentKinds,localStorage.Select(s=>s.Size>0?CilStackKind.ManagedPointer:s.Kind).ToArray(),i=>FieldStackKind(ResolveField(assembly.Metadata,model,i,method),i.OpCode==0x7b));}catch(Exception ex){if(Environment.GetEnvironmentVariable("DND_DEBUG_IL")=="1")foreach(var i in cil)Console.Error.WriteLine($"{i.Offset:x4} {i.OpCode:x4} {i.Operand} {ResolveCallEffect(assembly.Metadata,model,i,method)}");throw new InvalidDataException($"Stack analysis failed for {method.Key}: {ex.Message}",ex);}
                 ValueIrMethod valueIr;
                 try {

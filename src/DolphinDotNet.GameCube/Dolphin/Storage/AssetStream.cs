@@ -70,7 +70,7 @@ public sealed class AssetStream : IDisposable
         disposed=true;
         if(!busy)Close();
     }
-    private void Close(){try{NativeGraphics.AssetClose(nativeFile);}finally{stream?.Dispose();}}
+    private void Close(){try{NativeGraphics.AssetClose(nativeFile);}finally{if(stream!=null)stream.Dispose();}}
     private sealed class ReadWork
     {
         private readonly AssetStream owner;

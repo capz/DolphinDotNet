@@ -33,6 +33,12 @@ argument roots retain their previous lifetime. The change reduces false heap
 retention; it does not shrink the shadow-stack arrays. Interface dispatch maps
 remain complete, and class slot numbers are unchanged.
 
+Value-type receivers use managed-pointer IR and trace their embedded references;
+their interior addresses are never registered as complete GC objects. Framework
+IO disposal adapters preserve the final System.IO entry points' forwarding
+behavior, including null-conditional calls, delegates and inherited interface
+disposal, without rewriting genuine Dolphin base calls.
+
 BTI range, palette, mip and sampler checks remain in place. Non-power-of-two
 textures keep their decoded fallback. Inputs remain immutable.
 
@@ -58,6 +64,7 @@ dotnet run --project tests/CardRecordStoreTests -c Release
 dotnet run --project tests/AssetStreamTests -c Release
 python3 scripts/ci_graphics_phase_one.py
 python3 scripts/ci_graphics_phase_two.py
+python3 tests/storage_mounts.py
 make -C tests test
 dotnet run --project tests/ModelAssetTests -c Release -- /tmp/dnd-model-fixtures
 python3 scripts/ci_model_tests.py /tmp/dnd-model-fixtures
@@ -69,6 +76,12 @@ text encodings and malformed Unicode, strict destination preservation, bounded
 async reads, torn card writes, mode changes and disposal, mesh-prefix ownership,
 BTI pixels/mips/immutability, and model texture sharing/residency/cancellation.
 Native text and model checks also run under optimization and sanitizers.
+
+The production AssetStream AOT fixture also checks the native file length ABI,
+native/legacy/native mode changes, multi-chunk reads and exact handle cleanup
+under GC stress. The Dolphin graphics oracle samples inside copied shapes,
+avoiding a downsampling transition row that also fails on unchanged main while
+keeping its original color tolerances.
 
 The earlier exploratory API/ownership tradeoffs in `memory-reduction-audit.md`
 remain a separate list; this change covers the thirteen opportunities in the new

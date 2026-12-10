@@ -1,6 +1,21 @@
 using System;
 
-internal struct Holder { internal byte[] Values; }
+internal struct Holder
+{
+    internal int Sentinel;
+    internal byte[] Values;
+    internal int AllocateAndRead()
+    {
+        var pressure=new byte[12000];pressure[0]=3;
+        return Sentinel+Values[0]+pressure[0];
+    }
+}
+internal sealed class HolderOwner { internal Holder Value; }
+internal interface IEmptyReceiver { int Allocate(); }
+internal struct EmptyReceiver : IEmptyReceiver
+{
+    public int Allocate(){var pressure=new byte[12000];pressure[0]=23;return pressure[0];}
+}
 internal static class Program
 {
     private static int Length(byte[] bytes)=>bytes.Length;
@@ -49,6 +64,13 @@ internal static class Program
         var pressure=Bytes(12000,3);return holder.Values[0]+pressure[0];
     }
 
+    private static int HeapStructReceiver()
+    {
+        var owner=new HolderOwner();owner.Value.Sentinel=17;owner.Value.Values=Bytes(12000,42);
+        for(int i=0;i<40;i++)if(owner.Value.AllocateAndRead()!=62)return 1;
+        return owner.Value.Sentinel==17&&owner.Value.Values[0]==42?0:2;
+    }
+
     private static int Exceptional()
     {
         var kept=Bytes(12000,42);int result=0;
@@ -63,6 +85,8 @@ internal static class Program
         if(Sequential()!=0||ReassignedLocal()!=42)return 1;
         if(Branch(true)!=20||Branch(false)!=28||Loop()!=121)return 2;
         if(InteriorReference()!=45||StructReference()!=45||Exceptional()!=87)return 3;
+        if(HeapStructReceiver()!=0)return 4;
+        IEmptyReceiver empty=new EmptyReceiver();if(empty.Allocate()!=23)return 5;
         return 0;
     }
 }

@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Execute native registry fixtures and the managed API through the real AOT bridge."""
 from pathlib import Path
+import os
 import subprocess
 import sys
 import tempfile
 ROOT=Path(__file__).resolve().parents[1]
-def run(*args):
+def run(*args,env=None):
     print('+',' '.join(map(str,args)),flush=True)
-    subprocess.run(list(map(str,args)),cwd=ROOT,check=True)
+    subprocess.run(list(map(str,args)),cwd=ROOT,check=True,env=env)
 def main():
     runtime=['source/storage.c','source/contiguous_write.c','source/file_optimize.c','source/file_extents.c','source/verified_copy.c',
              'source/timing.c','source/managed_runtime.c','source/async_runtime.c','source/stw.c','source/gc_stw.c','source/text.c','source/numeric.c','source/bcl.c']
@@ -40,6 +41,17 @@ def main():
             '--aot','tests/StorageSmoke/bin/Release/net8.0/StorageSmoke.dll',legacy)
         run(*flags,legacy,'tests/storage_host.c',runtime[0],*common,dead_strip,'-lm','-o',work/'legacy')
         run(work/'legacy');run(work/'legacy','--gc-stress')
+        # AssetStream needs the production native graphics buffer bridge as
+        # well as real mounted storage; the CLR boundary doubles cannot detect
+        # missing native bindings or incorrect FileStream disposal dispatch.
+        run('dotnet','build','tests/AssetStreamSmoke','-c','Release','-v','quiet')
+        asset=work/'asset-stream.c'
+        run('dotnet','tools/DolphinDotNet.Compiler/bin/Release/net8.0/DolphinDotNet.Compiler.dll',
+            '--aot','tests/AssetStreamSmoke/bin/Release/net8.0/AssetStreamSmoke.dll',asset)
+        graphics=['source/draw_resources.c','source/graphics_device.c','source/graphics_gx.c','source/performance.c']
+        run(*flags,asset,'tests/asset_stream_host.c',runtime[0],*common,*graphics,dead_strip,'-lm','-o',work/'asset-stream')
+        manual={**os.environ,'DND_ASYNC_MANUAL':'1'}
+        run(work/'asset-stream',env=manual);run(work/'asset-stream','--gc-stress',env=manual)
         if sys.platform!='darwin': # Existing fault fixture uses GNU ld --wrap.
             run(*flags,'tests/storage_faults.c',runtime[0],*common,dead_strip,
                 '-Wl,--wrap=read','-Wl,--wrap=write','-Wl,--wrap=close','-lm','-o',work/'faults')

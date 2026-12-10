@@ -344,7 +344,7 @@ var performanceTemp=Path.Combine(Path.GetTempPath(),$"dnd-reference-reachability
 Directory.CreateDirectory(performanceTemp);
 try
 {
-    foreach(var fixture in new[]{"ReferenceLivenessSmoke","VirtualReachabilitySmoke"})
+    foreach(var fixture in new[]{"ReferenceLivenessSmoke","VirtualReachabilitySmoke","FrameworkDisposeSmoke"})
     foreach(var configuration in new[]{"Debug","Release"})
     {
         var fixtureProject=Path.Combine(root,$"tests/{fixture}/{fixture}.csproj");
@@ -355,10 +355,28 @@ try
         Run("dotnet",$"run --project \"{compiler}\" -- --aot \"{fixtureDll}\" \"{fixtureC}\"");
         if(fixture=="VirtualReachabilitySmoke"&&File.ReadAllText(fixtureC).Contains("dnd_async_start(",StringComparison.Ordinal))
             throw new Exception("Synchronous virtual/stream calls retained the unused async service.");
+        if(fixture=="ReferenceLivenessSmoke")
+        {
+            var emitted=File.ReadAllText(fixtureC);
+            foreach(var receiver in new[]{("Holder","AllocateAndRead"),("EmptyReceiver","Allocate")})
+            {
+                var match=System.Text.RegularExpressions.Regex.Match(emitted,
+                    @"^intptr_t dnd_value_ReferenceLivenessSmoke_"+receiver.Item1+"_"+receiver.Item2+@"_[0-9a-f]+\([^;\n]*\) \{\n(?<body>.*?)^\}",
+                    System.Text.RegularExpressions.RegexOptions.Multiline|System.Text.RegularExpressions.RegexOptions.Singleline);
+                if(!match.Success)throw new Exception("Missing value receiver fixture: "+receiver);
+                var body=match.Groups["body"].Value;
+                if(body.Contains("(DndObject**)&a0",StringComparison.Ordinal))throw new Exception("Value-type payload receiver is registered as an object root.");
+                foreach(System.Text.RegularExpressions.Match load in System.Text.RegularExpressions.Regex.Matches(body,@"v(?<id>[0-9]+) = a0;"))
+                    if(body.Contains("(DndObject**)&v"+load.Groups["id"].Value+",",StringComparison.Ordinal)||body.Contains("(DndObject**)&v"+load.Groups["id"].Value+" }",StringComparison.Ordinal))
+                        throw new Exception("Value-type receiver temporary is registered as an object root.");
+                if(receiver.Item1=="Holder"&&!body.Contains("(DndObject**)(a0+",StringComparison.Ordinal))
+                    throw new Exception("Value-type embedded reference roots were omitted.");
+            }
+        }
         var host=fixture=="ReferenceLivenessSmoke"?"reference_liveness_host.c":"generic_sharing_value_host.c";
         Run("cc",$"-pthread -O2 -std=c11 -I\"{Path.Combine(root,"include")}\" \"{fixtureC}\" \"{Path.Combine(root,"tests",host)}\" \"{Path.Combine(root,"source/managed_runtime.c")}\" \"{Path.Combine(root,"source/async_runtime.c")}\" \"{Path.Combine(root,"source/numeric.c")}\" \"{Path.Combine(root,"source/text.c")}\" -lm -o \"{fixtureHost}\"");
         Run(fixtureHost,"");
-        if(fixture=="VirtualReachabilitySmoke")Run(fixtureHost,"gc-stress");
+        if(fixture!="ReferenceLivenessSmoke")Run(fixtureHost,"gc-stress");
     }
 }
 finally {Directory.Delete(performanceTemp,true);}

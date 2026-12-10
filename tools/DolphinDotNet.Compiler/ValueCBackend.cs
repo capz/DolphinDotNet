@@ -26,7 +26,7 @@ internal static class ValueCBackend
         var compiledKeys=methods.Select(m=>m.Key).ToHashSet();
         var virtualMethods=methods.Where(m=>model.Methods.TryGetValue(m.Key,out var mm)&&mm.IsVirtual).ToArray();
         var functionTargets=methods.SelectMany(m=>m.Blocks).SelectMany(b=>b.Instructions).OfType<ValueIrLoadFunction>().Select(x=>x.Target).ToHashSet();
-        var wrapperMethods=methods.Where(m=>model.Methods.TryGetValue(m.Key,out var mm)&& (mm.IsVirtual||functionTargets.Contains(m.Key))).ToArray();
+        var wrapperMethods=methods.Where(m=>model.Methods.TryGetValue(m.Key,out var mm)&& (mm.IsVirtual||functionTargets.Contains(m.Key)||m.Key.TypeName=="Dolphin.IO.FrameworkDisposal")).ToArray();
         foreach(var method in wrapperMethods)b.AppendLine($"static intptr_t {WrapperSymbol(method.Key)}(intptr_t *args);");
         var interfaceTypes=graph.Types.Where(t=>model.Types.TryGetValue(t,out var tm)&&tm.IsInterface).OrderBy(x=>x).ToArray();
         foreach(var iface in graph.Types.Where(model.Types.ContainsKey).OrderBy(x=>x))b.AppendLine($"extern const DndType dnd_type_{Id(iface)};");
@@ -208,7 +208,7 @@ internal static class ValueCBackend
         if(method.HasThis){
             if(model.Types.TryGetValue(method.Key.TypeName,out var receiverType)&&receiverType.IsValueType)
                 roots.AddRange(model.Fields.Values.Where(f=>f.DeclaringType==method.Key.TypeName&&!f.IsStatic).SelectMany(f=>f.IsReference?new[]{f.Offset}:(f.ReferenceOffsets??Array.Empty<int>()).Select(o=>f.Offset+o)).Select(o=>$"(DndObject**)(a0+{o})"));
-            roots.Add("(DndObject**)&a0");
+            else roots.Add("(DndObject**)&a0");
         }
         /* Incoming managed references must remain roots even before their first
            IL load. Callees can allocate while the argument is still live. */
@@ -747,6 +747,9 @@ internal static class ValueCBackend
     {
         var methods=model.Methods.Values.Where(m=>m.Key.TypeName==iface&&m.IsVirtual&&!m.Key.Signature.Contains("|contract:",StringComparison.Ordinal)).OrderBy(m=>m.Handle.GetHashCode()).ToArray();
         var result=new List<MethodModel>();
+        var frameworkStream=false;var ancestor=type;
+        while(model.Types.TryGetValue(ancestor,out var ancestorType))
+        {frameworkStream|=ancestorType.FrameworkStreamBase;ancestor=ancestorType.BaseType??"";}
         foreach(var contract in methods)
         {
             MethodModel? implementation=null;var current=type;
@@ -761,6 +764,12 @@ internal static class ValueCBackend
                 current=model.Types[current].BaseType??"";
             }
             if(implementation is null)return Array.Empty<MethodModel>();
+            // System.IO.Stream's final IDisposable implementation forwards to
+            // virtual Close. Preserve that when a user subclass only overrides
+            // Close, without changing direct/base Dolphin facade semantics.
+            if(frameworkStream&&iface=="System.IDisposable"&&contract.Key.Name=="Dispose"&&
+                implementation.Key.TypeName is "Dolphin.IO.Stream" or "Dolphin.IO.MemoryStream" or "Dolphin.IO.FileStream"&&implementation.Key.Name=="Dispose")
+                implementation=model.Methods.Values.Single(m=>m.Key.TypeName=="Dolphin.IO.FrameworkDisposal"&&m.Key.Name=="DisposeStream");
             result.Add(implementation);
         }
         return result;
