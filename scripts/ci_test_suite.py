@@ -87,6 +87,8 @@ def main(area):
         test("tests/AramQueueTests")
         run("python3","scripts/ci_aram.py") # AramSmoke + AramBrokerSmoke, AOT/runtime and GC stress
         build("tests/MountRegistrySmoke/MountRegistrySmoke.csproj")
+        # MemoryCardSerialSmoke + MemoryCardSerialNativeSmoke: unsupported and
+        # successful serial reads through AOT, including GC stress.
         run("python3","tests/storage_mounts.py") # AssetStreamSmoke: production native/legacy reads and handle ownership.
         run("python3","tests/storage_launch_content.py") # StorageLaunchContentSmoke: real AOT resolver and mount ownership cases.
         run("python3","tests/gcloader_select.py") # GcLoaderSelectSmoke: native preconditions + AOT/GC stress
