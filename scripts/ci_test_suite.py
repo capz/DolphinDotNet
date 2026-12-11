@@ -205,7 +205,7 @@ def main(area):
             run("python3","scripts/ci_model_tests.py",tmp)
         test("tests/TevMaterialTests")
         test("tests/TransformMemoryTests")
-        for p in ("GraphicsSmoke","SystemFirmwareSmoke","IplFontSmoke","ModelSmoke","ModelAsyncSmoke","ModelDnmdSmoke"):
+        for p in ("GraphicsSmoke","SystemFirmwareSmoke","PlatformFontSmoke","ModelSmoke","ModelAsyncSmoke","ModelDnmdSmoke"):
             build("tests/"+p+"/"+p+".csproj")
     elif area=="assets":
         run("python3","-m","unittest","discover","-s","tests","-p","test_system_firmware_captures.py")
@@ -232,7 +232,7 @@ def main(area):
         # Hardware/emulator execution belongs in independent console acceptance.
         build("tools/DolphinDotNet.Compiler")
         with tempfile.TemporaryDirectory() as tmp:
-            for p in ("JSystemHardwareFixture","SystemFirmwareHardwareSmoke","SystemMenuAudioHardwareSmoke","HelloGameCube","GraphicsSmoke","IplFontSmoke","AramSmoke","NetworkSmoke",
+            for p in ("JSystemHardwareFixture","SystemFirmwareHardwareSmoke","SystemMenuAudioHardwareSmoke","HelloGameCube","GraphicsSmoke","PlatformFontSmoke","AramSmoke","NetworkSmoke",
                       "ControllerDolphinSmoke","DolLauncherSmoke",
                       "DebuggerStackSmoke","DebuggerInspectionSmoke","RetailAssetCorpus","HardwareAssetCompatibility"):
                 aot("tests/"+p+"/"+p+".csproj",Path(tmp)/(p+".c"))

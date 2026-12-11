@@ -160,9 +160,9 @@ public static class SystemResources
 /// ASCII glyph behavior. No firmware bytes are embedded.</summary>
 public sealed class SystemFont : global::System.IDisposable
 {
-    private readonly IplFont font;
-    private SystemFont(IplFont value){font=value;}
-    public static SystemFont Load(bool linear=true)=>new SystemFont(IplFont.Load(linear));
+    private readonly PlatformFont font;
+    private SystemFont(PlatformFont value){font=value;}
+    public static SystemFont Load(bool linear=true)=>new SystemFont(PlatformFont.Load(linear));
     public Texture2D Texture=>font.Texture;
     public int CellWidth=>font.CellWidth;
     public int CellHeight=>font.CellHeight;

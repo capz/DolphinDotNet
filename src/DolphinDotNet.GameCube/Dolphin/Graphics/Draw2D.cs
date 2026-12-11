@@ -139,7 +139,7 @@ public sealed partial class Draw2D : IDisposable
         FillRectangle(new RectF(rectangle.X+rectangle.Width-t,rectangle.Y+t,t,rectangle.Height-2*t),color);
     }
     /// <summary>Draw proportional printable-ASCII text from the console firmware.</summary>
-    public void DrawText(IplFont font,string text,Vector2 position,Color32 color,float scale=1)
+    public void DrawText(PlatformFont font,string text,Vector2 position,Color32 color,float scale=1)
     {
         Require();if(font==null)throw new ArgumentNullException("font");if(text==null)throw new ArgumentNullException("text");if(!(scale>0&&scale<=1024))throw new ArgumentOutOfRangeException("scale");font.Check();
         float x=position.X,y=position.Y;

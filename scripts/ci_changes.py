@@ -20,7 +20,10 @@ API = {"compiler", "storage", "network", "audio", "graphics", "assets", "sdk", "
 COMPILER = {"compiler", "storage", "network", "audio", "graphics", "gamecube", "sdk"}
 DOMAIN = {
     "audio": {"native", "audio", "gamecube"},
-    "ipl": {"native", "audio", "gamecube"},
+    "platform_font": {"native", "graphics", "gamecube"},
+    "platform_mixer": {"native", "audio", "gamecube"},
+    "platform_player": {"native", "audio", "gamecube"},
+    "platform_sequence": {"native", "audio", "gamecube"},
     "network": {"native", "network", "gamecube"},
     "socket": {"native", "network", "gamecube"},
     "storage": {"native", "storage", "gamecube"},
@@ -97,7 +100,10 @@ def select(paths):
             selected.update({"graphics", "assets", "sdk"})
         elif path.startswith("tests/"):
             relative = path[6:].lower().replace("_", "")
-            if relative.startswith(("systemmenuaudio", "systemfirmware", "systemaudiosession", "menurecipe", "ipl")):
+            if relative.startswith("platformfont"):
+                selected.update({"native", "compiler", "graphics", "gamecube"})
+            elif relative.startswith(("systemmenuaudio", "systemfirmware", "systemaudiosession", "menurecipe",
+                                      "platformaudio", "platformbackend", "platformmixer", "platformplayer", "platformsequence")):
                 selected.update({"assets", "audio", "compiler", "gamecube"})
             elif relative.startswith(("testci", "citest", "testworkflow", "testsample",
                                     "testdebuggerdependency")):

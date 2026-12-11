@@ -1,5 +1,5 @@
-#ifndef IPL_TEST_SYSTEM_H
-#define IPL_TEST_SYSTEM_H
+#ifndef PLATFORM_TEST_SYSTEM_H
+#define PLATFORM_TEST_SYSTEM_H
 #include <stdint.h>
 #define SYS_FONTENC_ANSI 0
 #define SYS_FONTENC_SJIS 1

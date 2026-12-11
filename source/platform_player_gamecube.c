@@ -1,4 +1,4 @@
-#include "dnd_ipl_player.h"
+#include "dnd_platform_player.h"
 #include "dnd_audio.h"
 #include <aesndlib.h>
 #include <gccore.h>
@@ -6,14 +6,14 @@
 static AESNDPB *voice;
 static uintptr_t next_ticket=1,ticket;
 static void *owner;
-static DndIplPull consume;
+static DndPlatformPull consume;
 static _Alignas(32) uint8_t output[2304];
 static void callback(AESNDPB *pb,u32 state) {
   if(state!=VOICE_STATE_STREAM||!consume||(uintptr_t)AESND_GetVoiceUserData(pb)!=ticket)return;
   consume(owner,output,288);DCFlushRange(output,1152);
   AESND_SetVoiceBuffer(pb,output,1152);
 }
-bool dnd_ipl_backend_start(void *context,DndIplPull pull) {
+bool dnd_platform_backend_start(void *context,DndPlatformPull pull) {
   if(voice||!context||!pull||!next_ticket)return false;
   dnd_audio_init();voice=AESND_AllocateVoice(callback);if(!voice)return false;
   ticket=next_ticket++;AESND_SetVoiceUserData(voice,(void *)ticket);owner=context;consume=pull;
@@ -21,7 +21,7 @@ bool dnd_ipl_backend_start(void *context,DndIplPull pull) {
   AESND_SetVoiceVolume(voice,256,256);pull(context,output,288);pull(context,output+1152,288);DCFlushRange(output,sizeof(output));
   AESND_SetVoiceBuffer(voice,output,sizeof(output));AESND_SetVoiceStream(voice,true);AESND_SetVoiceStop(voice,false);return true;
 }
-void dnd_ipl_backend_stop(void *context) {
+void dnd_platform_backend_stop(void *context) {
   if(!voice||owner!=context)return;
   /* Interrupt exclusion prevents a racing callback from using the native
    * session after teardown. No managed object is ever a callback context. */

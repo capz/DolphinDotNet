@@ -3,7 +3,7 @@
 #define main unused_format_fixture_main
 #include "audio_formats_test.c"
 #undef main
-#include "dnd_ipl_audio.h"
+#include "dnd_platform_audio.h"
 static void put32(uint8_t *p,unsigned v) {
   p[0]=(uint8_t)(v>>24);p[1]=(uint8_t)(v>>16);p[2]=(uint8_t)(v>>8);p[3]=(uint8_t)v;
 }
@@ -29,36 +29,36 @@ static DndArray *packet(void) {
 }
 static void ready(int token) {
   int state=0;unsigned steps=0;
-  while(!state&&steps++<100)state=dnd_ipl_audio_step(token);
+  while(!state&&steps++<100)state=dnd_platform_audio_step(token);
   assert(state==1);
 }
-#ifndef DND_IPL_CACHE_FIXTURE_ONLY
+#ifndef DND_PLATFORM_CACHE_FIXTURE_ONLY
 int main(void) {
-  DndArray *a=packet();int token=dnd_ipl_audio_begin(a,8*1024*1024);assert(token);
+  DndArray *a=packet();int token=dnd_platform_audio_begin(a,8*1024*1024);assert(token);
   memset(a->data,0,a->length);free(a);ready(token);
-  unsigned exact=(unsigned)dnd_ipl_audio_stat(token,2);assert(exact>1000&&exact<8*1024*1024);
-  uint8_t out[1280];assert(dnd_ipl_audio_sample(token,0,123));
-  for(unsigned i=0;i<200;i++)assert(dnd_ipl_audio_render(token,out,320));
-  assert(dnd_ipl_audio_owner_playing(token,123));dnd_ipl_audio_stop_owner(token,123);
-  assert(!dnd_ipl_audio_owner_playing(token,123));dnd_ipl_audio_dispose(token);dnd_ipl_audio_dispose(token);
-  assert(dnd_ipl_audio_stat(token,0)==-1&&!dnd_ipl_audio_render(token,out,320));
-  a=packet();token=dnd_ipl_audio_begin(a,(int)exact);assert(token);ready(token);
-  assert(dnd_ipl_audio_stat(token,2)==(int)exact);dnd_ipl_audio_dispose(token);
-  token=dnd_ipl_audio_begin(a,(int)exact-1);
-  if(token){assert(dnd_ipl_audio_step(token)>=0);while(dnd_ipl_audio_step(token)==0){}assert(dnd_ipl_audio_stat(token,0)==-1);dnd_ipl_audio_dispose(token);}
+  unsigned exact=(unsigned)dnd_platform_audio_stat(token,2);assert(exact>1000&&exact<8*1024*1024);
+  uint8_t out[1280];assert(dnd_platform_audio_sample(token,0,123));
+  for(unsigned i=0;i<200;i++)assert(dnd_platform_audio_render(token,out,320));
+  assert(dnd_platform_audio_owner_playing(token,123));dnd_platform_audio_stop_owner(token,123);
+  assert(!dnd_platform_audio_owner_playing(token,123));dnd_platform_audio_dispose(token);dnd_platform_audio_dispose(token);
+  assert(dnd_platform_audio_stat(token,0)==-1&&!dnd_platform_audio_render(token,out,320));
+  a=packet();token=dnd_platform_audio_begin(a,(int)exact);assert(token);ready(token);
+  assert(dnd_platform_audio_stat(token,2)==(int)exact);dnd_platform_audio_dispose(token);
+  token=dnd_platform_audio_begin(a,(int)exact-1);
+  if(token){assert(dnd_platform_audio_step(token)>=0);while(dnd_platform_audio_step(token)==0){}assert(dnd_platform_audio_stat(token,0)==-1);dnd_platform_audio_dispose(token);}
   /* Cancellation before decode completion releases both available slots. */
-  int first=dnd_ipl_audio_begin(a,8*1024*1024),second=dnd_ipl_audio_begin(a,8*1024*1024);
-  assert(first&&second&&first!=second&&!dnd_ipl_audio_begin(a,8*1024*1024));
-  dnd_ipl_audio_dispose(first);token=dnd_ipl_audio_begin(a,8*1024*1024);assert(token&&token!=first);
-  assert(!dnd_ipl_audio_sample(first,0,1));dnd_ipl_audio_dispose(second);dnd_ipl_audio_dispose(token);
+  int first=dnd_platform_audio_begin(a,8*1024*1024),second=dnd_platform_audio_begin(a,8*1024*1024);
+  assert(first&&second&&first!=second&&!dnd_platform_audio_begin(a,8*1024*1024));
+  dnd_platform_audio_dispose(first);token=dnd_platform_audio_begin(a,8*1024*1024);assert(token&&token!=first);
+  assert(!dnd_platform_audio_sample(first,0,1));dnd_platform_audio_dispose(second);dnd_platform_audio_dispose(token);
   /* Extent overlap, foreign IDs, invalid source loop and truncated sequence. */
-  put32(a->data+64,0);assert(!dnd_ipl_audio_begin(a,8*1024*1024));free(a);
-  a=packet();put32(a->data+64+12,12);assert(!dnd_ipl_audio_begin(a,8*1024*1024));free(a);
+  put32(a->data+64,0);assert(!dnd_platform_audio_begin(a,8*1024*1024));free(a);
+  a=packet();put32(a->data+64+12,12);assert(!dnd_platform_audio_begin(a,8*1024*1024));free(a);
   a=packet();unsigned header=((unsigned)a->data[64]<<24)|((unsigned)a->data[65]<<16)|((unsigned)a->data[66]<<8)|a->data[67];
-  put32(a->data+header+216,17);assert(!dnd_ipl_audio_begin(a,8*1024*1024));free(a);
+  put32(a->data+header+216,17);assert(!dnd_platform_audio_begin(a,8*1024*1024));free(a);
   a=packet();const uint8_t spin[]={0xc8,0,0,0,0};memcpy(a->data+352,spin,sizeof(spin));
-  token=dnd_ipl_audio_begin(a,8*1024*1024);assert(token);ready(token);free(a);
-  assert(!dnd_ipl_audio_render(token,out,80)&&dnd_ipl_audio_stat(token,0)==-1);dnd_ipl_audio_dispose(token);
+  token=dnd_platform_audio_begin(a,8*1024*1024);assert(token);ready(token);free(a);
+  assert(!dnd_platform_audio_render(token,out,80)&&dnd_platform_audio_stat(token,0)==-1);dnd_platform_audio_dispose(token);
   /* An externally opened modern cue shares the running score's tick phase.
    * A one-tick initial wait must sound on the next shared tick rather than
    * starting a new clock and delaying that note by another DSP block. */
@@ -74,11 +74,11 @@ int main(void) {
   uint8_t *b=a->data+352+new_seq;put32(b+36,100);memcpy(b+100,"INST",4);put32(b+108,0x3f800000);put32(b+112,0x3f800000);
   put32(b+116,180);put32(b+140,1);put32(b+144,200);put32(b+192,240);b[200]=127;put32(b+204,1);put32(b+208,220);b[220]=127;
   put32(b+228,0x3f800000);put32(b+232,0x3f800000);b[243]=10;
-  token=dnd_ipl_audio_begin(a,8*1024*1024);assert(token);ready(token);free(a);
-  assert(dnd_ipl_audio_render(token,out,80)&&dnd_ipl_audio_render(token,out,80));
-  assert(dnd_ipl_audio_cue(token,3,124));assert(dnd_ipl_audio_render(token,out,80));assert(dnd_ipl_audio_stat(token,3)==0);
-  assert(dnd_ipl_audio_render(token,out,80));assert(dnd_ipl_audio_stat(token,3)==1);
-  bool nonzero=false;for(unsigned i=0;i<320;i++)nonzero|=out[i]!=0;assert(nonzero);dnd_ipl_audio_dispose(token);
+  token=dnd_platform_audio_begin(a,8*1024*1024);assert(token);ready(token);free(a);
+  assert(dnd_platform_audio_render(token,out,80)&&dnd_platform_audio_render(token,out,80));
+  assert(dnd_platform_audio_cue(token,3,124));assert(dnd_platform_audio_render(token,out,80));assert(dnd_platform_audio_stat(token,3)==0);
+  assert(dnd_platform_audio_render(token,out,80));assert(dnd_platform_audio_stat(token,3)==1);
+  bool nonzero=false;for(unsigned i=0;i<320;i++)nonzero|=out[i]!=0;assert(nonzero);dnd_platform_audio_dispose(token);
   puts("IPL owned cache: source lifetime, automatic loop, exact budget, cancellation, slot reuse and malformed-input tests passed");
 }
 
