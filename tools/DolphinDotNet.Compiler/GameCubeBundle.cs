@@ -243,9 +243,9 @@ internal static class GameCubeBundle
 
         var sources = new[] {
             "aram", "audio", "audio_gamecube", "ipl_audio", "ipl_sequence", "ipl_mixer", "ipl_player", "ipl_player_gamecube", "async_runtime", "bcl", "card_transaction", "console_overlay", "debug_heartbeat", "debug_automation", "asset_corpus", "asset_fixture", "asset_compat", "disc_gamecube", "fst",
-            "fst_gamecube", "iso_file", "dol", "dol_gamecube", "launch", "hardware", "gc_stw", "graphics_gx", "graphics_device", "draw_resources", "ipl_font", "gx_raw", "gx_guard", "input", "input_gamecube",
+            "fst_gamecube", "iso_file", "dol", "dol_gamecube", "launch", "hardware", "gc_stw", "graphics_gx", "graphics_device", "draw_resources", "ipl_font", "ipl_font_pages", "gx_raw", "gx_guard", "input", "input_gamecube",
             "main", "managed_runtime", "system_firmware", "numeric", "model", "model_obj", "model_source", "model_ufbx", "model_animation",
-            "model_graphics", "model_transform", "tls", "network", "network_gamecube",
+            "model_graphics", "model_transform", "model_uv_topology", "tls", "network", "network_gamecube",
             "network_gamecube_backend", "network_link_gamecube", "performance", "platform_gamecube", "platform_entropy",
             "storage", "storage_gamecube", "gcloader", "card_manager", "contiguous_write", "file_extents", "file_optimize", "verified_copy", "stw", "system", "text", "timing", "worker"
         };
