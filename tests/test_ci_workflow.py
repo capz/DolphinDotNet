@@ -25,6 +25,20 @@ class WorkflowCoverageTests(unittest.TestCase):
         self.assertIn("fromJSON(needs.changes.outputs.matrix)",WORKFLOW)
         self.assertIn("fail-fast: false",job("framework-tests"))
         self.assertIn("if: needs.changes.outputs.framework == 'true'",WORKFLOW)
+    def test_macos_audio_uses_a_bounded_verified_binary_without_homebrew(self):
+        framework=job("framework-tests")
+        start=framework.index("Set up pinned FFmpeg")
+        end=framework.index("Run component integration tests")
+        setup=framework[start:end]
+        for marker in ("if: matrix.area == 'audio'", "timeout-minutes: 5",
+                       "macosx_10_13_x86_64.whl", "shasum -a 256 --check",
+                       'unzip -p', '"$ffmpeg_dir/ffmpeg" -version', '"$GITHUB_PATH"'):
+            self.assertIn(marker,setup)
+        self.assertRegex(setup,r"(?m)^[ \t]*printf .*'[0-9a-f]{64}' .*shasum")
+        self.assertLess(setup.index("shasum"),setup.index("unzip"))
+        self.assertNotIn("brew install",framework)
+        self.assertIn('test("tests/AudioAssetTests")',SUITE)
+
     def test_all_framework_owned_managed_tests_are_covered(self):
         suite=SUITE+"\\n"+WORKFLOW
         for project in (ROOT/"tests").glob("*/*.csproj"):
