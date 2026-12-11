@@ -533,11 +533,16 @@ static void model_snapshot_read(const DndModel *m,unsigned offset,void *output,
   if(count)memcpy(destination,m->package+offset-removed,count);
 }
 static unsigned char *model_compact_allocate(DndModel *m) {
+#if defined(DND_MODEL_PACKAGE_COMPACTION) && DND_MODEL_PACKAGE_COMPACTION
   unsigned length=model_compact_length(m);
-  /* Compaction is optional: keep the original representation when transient
-   * admission pressure cannot fit its replacement alongside the source. */
-  /* Tiny payloads do not repay the reconstruction/DMA workspace overhead. */
+  /* Admission counts both copies against the model's native budget. That
+   * budget cannot see caller-owned buffers or other live resources, so only
+   * opt-in builds may create the second package. Tiny textures never repay it. */
   return m->length-length>=4096?dnd_model_alloc_uninitialized(length,&m->bytes,m->budget):NULL;
+#else
+  (void)m;
+  return NULL;
+#endif
 }
 static const unsigned char *model_compact_pointer(const DndModel *m,
                   const unsigned char *pointer,const unsigned char *source,

@@ -53,11 +53,24 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
-      - name: Set up optional audio conversion dependency
+      - name: Set up pinned FFmpeg for audio conversion tests
         if: matrix.area == 'audio'
         shell: bash
+        timeout-minutes: 5
         run: |
-          if ! command -v ffmpeg >/dev/null 2>&1; then brew install ffmpeg; fi
+          # Extract only the standalone Intel macOS binary from the pinned PyPI
+          # wheel. Homebrew rebuilt FFmpeg dependencies and exhausted this job.
+          ffmpeg_dir="$RUNNER_TEMP/dnd-audio-tools"
+          wheel="$ffmpeg_dir/imageio-ffmpeg.whl"
+          mkdir -p "$ffmpeg_dir"
+          curl --fail --silent --show-error --location --retry 2 --retry-max-time 150 --max-time 120 \
+            'https://files.pythonhosted.org/packages/9a/ba/3fec33193ac1ac28eb1a096d753955fa1db6cb09affc9eb935f3f6abbb2f/imageio_ffmpeg-0.8.2-py3-none-macosx_10_13_x86_64.whl' \
+            --output "$wheel"
+          printf '%s  %s\n' 'f9cbd6416cf0238f0e94167d91b3326b22d4588eeae1fd788c2e7cac9fc0c7c5' "$wheel" | shasum -a 256 --check
+          unzip -p "$wheel" imageio_ffmpeg/binaries/ffmpeg-macos-x86_64-v9.0.2 > "$ffmpeg_dir/ffmpeg"
+          chmod +x "$ffmpeg_dir/ffmpeg"
+          "$ffmpeg_dir/ffmpeg" -version
+          printf '%s\n' "$ffmpeg_dir" >> "$GITHUB_PATH"
       - name: Run component integration tests
         run: python3 scripts/ci_test_suite.py ${{ matrix.area }}
 

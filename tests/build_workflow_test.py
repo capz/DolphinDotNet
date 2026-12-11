@@ -238,7 +238,12 @@ with tempfile.TemporaryDirectory(prefix="dnd workflow & ") as temp:
         assert 'aligned to 32 bytes' in output, output
     heap_capture=work/'native-arguments.json'
     call(*build_args,'--managed-heap-bytes','1048576',env={**tool_env,'DND_PROBE_NATIVE_OUTPUT':str(heap_capture)})
-    assert json.loads(heap_capture.read_text())[-1]=='make -j2 DND_MANAGED_HEAP_BYTES=1048576'
+    assert json.loads(heap_capture.read_text())[-1]=='make -j2 DND_MANAGED_HEAP_BYTES=1048576 DND_MODEL_PACKAGE_COMPACTION=0'
+    mode_capture=heap_capture.with_name('model-compaction.json')
+    call(*build_args,'--model-package-compaction','true',env={**tool_env,'DND_PROBE_NATIVE_OUTPUT':str(mode_capture)})
+    assert json.loads(mode_capture.read_text())[-1]=='make -j2 DND_MODEL_PACKAGE_COMPACTION=1'
+    output=call(*build_args,'--model-package-compaction','maybe',env=tool_env,expected=1)
+    assert '--model-package-compaction must be true or false' in output
     assert not git_metadata.exists() and marker.exists()
     if os.name != "nt":
         assert (outside / "keep.txt").read_text() == "external"

@@ -32,7 +32,9 @@ class ModelAcceptanceSchedulingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, patch.object(ci, "run") as run, patch.object(ci.sys, "platform", "darwin"), patch.object(ci.Path, "read_text", return_value=""), patch.object(ci.subprocess, "check_output", return_value=""):
             ci.main(tmp)
         commands = [list(map(str, call.args)) for call in run.call_args_list]
-        for name in ("model-inflate", "model-native", "model-recording", "system-model-recording", "model-smoke", "model-dnmd-smoke"):
+        for name in ("model-residency-0", "model-residency-1", "model-inflate",
+                     "model-native", "model-recording", "system-model-recording",
+                     "model-smoke", "model-dnmd-smoke"):
             self.assertTrue(any(Path(c[0]).name == name for c in commands), name)
         self.assertTrue(any(c[-1] == "--gc-stress" for c in commands))
         self.assertTrue(any("-Wl,-dead_strip" in c for c in commands))

@@ -24,7 +24,7 @@ internal static class Driver
                     "  doctor [--backend Auto|Native|Docker] [--dolphin PATH] [--build-only true]\n" +
                     "  build --assembly DLL --compiler DLL --native-directory DIR --dol DOL --elf ELF --run-config JSON\n" +
                     "        [--backend Auto|Native|Docker] [--dolphin PATH] [--user-directory DIR] [--jobs N]\n" +
-                     "        [--managed-heap-bytes BYTES] [--sample-controls true|false] [--debug-symbols true|false] [--gdb-transport Off|Tcp|UsbGecko] [--gdb-channel 0|1] [--gdb-ip IPv4] [--gdb-netmask IPv4] [--gdb-gateway IPv4] [--gdb-port PORT]\n" +
+                     "        [--managed-heap-bytes BYTES] [--model-package-compaction true|false] [--sample-controls true|false] [--debug-symbols true|false] [--gdb-transport Off|Tcp|UsbGecko] [--gdb-channel 0|1] [--gdb-ip IPv4] [--gdb-netmask IPv4] [--gdb-gateway IPv4] [--gdb-port PORT]\n" +
                     "  run --config JSON [--dolphin PATH] [--gdb-port PORT]");
                 return 0;
             }
@@ -89,7 +89,9 @@ internal static class Driver
             if (args[0] is not ("build" or "doctor")) throw new ArgumentException("Unknown command: " + args[0]);
             Allow(options, args[0] == "doctor" ? ["backend", "dolphin", "build-only"] :
                 ["assembly", "compiler", "native-directory", "dol", "elf", "run-config", "backend", "dolphin", "user-directory", "jobs",
-                  "managed-heap-bytes", "sample-controls", "debug-symbols", "gdb-transport", "gdb-channel", "gdb-ip", "gdb-netmask", "gdb-gateway", "gdb-port"]);
+                  "managed-heap-bytes", "model-package-compaction", "sample-controls", "debug-symbols", "gdb-transport", "gdb-channel", "gdb-ip", "gdb-netmask", "gdb-gateway", "gdb-port"]);
+            if (!bool.TryParse(Get("model-package-compaction", "false"), out bool modelPackageCompaction))
+                throw new ArgumentException("--model-package-compaction must be true or false.");
             int managedHeapBytes=0;
             if(options.ContainsKey("managed-heap-bytes") &&
                 (!int.TryParse(Get("managed-heap-bytes"),out managedHeapBytes) || managedHeapBytes<262144 || managedHeapBytes>16777216 || managedHeapBytes%32!=0))
@@ -206,6 +208,7 @@ internal static class Driver
             if (result != 0) return result;
             var makeArguments=new List<string>{"-j"+jobs};
             if(managedHeapBytes!=0)makeArguments.Add("DND_MANAGED_HEAP_BYTES="+managedHeapBytes);
+            makeArguments.Add("DND_MODEL_PACKAGE_COMPACTION="+(modelPackageCompaction ? "1" : "0"));
             if (backend.Equals("Native", StringComparison.OrdinalIgnoreCase))
                 result = await Run("make", makeArguments, native!);
             else
