@@ -134,11 +134,28 @@ void dnd_context_resume(DndExecutionContext *context) {
 
 static size_t align8(size_t n) { return (n + 7u) & ~(size_t)7u; }
 static size_t block_header_size(void) { return align8(sizeof(DndHeapBlock)); }
-static DndHeapBlock *first_block(DndManagedHeap *heap) { return (DndHeapBlock *)heap->blocks; }
-static DndHeapBlock *next_block(DndManagedHeap *heap, DndHeapBlock *block) {
+static DndHeapBlock *first_block(const DndManagedHeap *heap) { return (DndHeapBlock *)heap->blocks; }
+static DndHeapBlock *next_block(const DndManagedHeap *heap, const DndHeapBlock *block) {
     uint8_t *next = (uint8_t *)block + block_header_size() + block->size;
     return next < heap->start + heap->used ? (DndHeapBlock *)next : NULL;
 }
+DndManagedHeapStats dnd_managed_heap_stats(const DndManagedHeap *heap) {
+    DndManagedHeapStats stats = {0};
+    if (!heap) return stats;
+    stats.tail_bytes = heap->capacity - heap->used;
+    for (const DndHeapBlock *block = first_block(heap); block; block = next_block(heap, block)) {
+        const size_t span = block_header_size() + block->size;
+        if (block->free) {
+            stats.hole_bytes += span;
+            stats.hole_blocks++;
+        } else {
+            stats.live_bytes += span;
+            stats.live_blocks++;
+        }
+    }
+    return stats;
+}
+
 static DndObject *block_object(DndHeapBlock *block) { return (DndObject *)((uint8_t *)block + block_header_size()); }
 static DndHeapBlock *object_block(DndObject *object) { return (DndHeapBlock *)((uint8_t *)object - block_header_size()); }
 

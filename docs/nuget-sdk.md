@@ -156,3 +156,20 @@ Omitting it retains the compiler-selected default (usually 256 KiB). This is the
 managed allocation budget, separate from GPU/native buffers and prepared DOLs;
 it still has to fit alongside those allocations in MEM1. HTTPS updaters reading
 large CA bundles and bounded JSON responses should budget at least 1 MiB.
+
+### Native model package compaction
+
+The default keeps the complete original DNMD layout in main memory. It does
+not reserve a second package during load or restore. Applications that prefer
+lower steady-state model memory and have verified transient MEM1 headroom can
+opt in with `<DndModelPackageCompaction>true</DndModelPackageCompaction>`.
+The build CLI equivalent is `--model-package-compaction true`; direct native
+and bundled Make builds accept `DND_MODEL_PACKAGE_COMPACTION=1`. Host tests
+that compile model.c directly should use the same setting as the shipped build.
+
+Opt-in only attempts compaction if enough memory fits the model's native
+budget while its original package is still live. That budget does not track
+the caller's input buffer or other allocations. Compaction changes private
+resident pointers, not the public snapshot bytes, reported original size, or
+ARAM backing layout. An unsuccessful compact allocation leaves the original
+layout in place.

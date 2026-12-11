@@ -45,11 +45,17 @@ def main(fixtures):
     run(cc, *flags, "-ffunction-sections", "-fdata-sections", "tests/model_skin_residency_test.c",
         "source/model.c", bounded_animation, dead_strip, "-lm", "-o", bounded_skin)
     run(bounded_skin)
-    residency = work / "model-residency"
-    run(cc, *flags, "-ffunction-sections", "-fdata-sections", "tests/model_residency_test.c",
-        "source/model.c", "source/model_animation.c", "source/aram.c",
-        "source/verified_copy.c", dead_strip, "-lm", "-o", residency)
-    run(residency, fixtures)
+    for compaction in (0, 1):
+        residency = work / f"model-residency-{compaction}"
+        residency_model = work / f"residency-model-{compaction}.o"
+        residency_flags = [f"-DDND_MODEL_PACKAGE_COMPACTION={compaction}",
+                           "-ffunction-sections", "-fdata-sections"]
+        run(cc, *flags, *residency_flags, "-Daligned_alloc=dnd_test_model_aligned_alloc",
+            "-Dfree=dnd_test_model_free", "-c", "source/model.c", "-o", residency_model)
+        run(cc, *flags, *residency_flags, "-DDND_TEST_TRACK_MODEL_PEAK",
+            "tests/model_residency_test.c", residency_model, "source/model_animation.c",
+            "source/aram.c", "source/verified_copy.c", dead_strip, "-lm", "-o", residency)
+        run(residency, fixtures)
     inflate = work / "model-inflate"
     run(cc, *flags, "tests/model_inflate_test.c", "source/model_ufbx.c", "-lm", "-o", inflate)
     run(inflate)

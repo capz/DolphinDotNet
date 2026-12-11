@@ -29,10 +29,65 @@ static unsigned char *compaction_package(unsigned *length,unsigned *payload) {
   }
   free(base);return p;
 }
+#ifdef DND_TEST_TRACK_MODEL_PEAK
+/* Intercept only model.c's aligned native reservations. Include the
+ * caller-owned input in that same measurement, never treating it as freed
+ * just because the model has taken its own immutable copy. */
+static struct { void *p; size_t bytes; } reservations[128];
+static size_t live_bytes, peak_bytes;
+void *dnd_test_model_aligned_alloc(size_t alignment,size_t bytes) {
+  void *p=aligned_alloc(alignment,bytes);
+  if(!p)return NULL;
+  for(unsigned i=0;i<sizeof(reservations)/sizeof(reservations[0]);i++) {
+    if(reservations[i].p)continue;
+    reservations[i].p=p;reservations[i].bytes=bytes;
+    live_bytes+=bytes;
+    if(live_bytes>peak_bytes)peak_bytes=live_bytes;
+    return p;
+  }
+  abort();
+}
+void dnd_test_model_free(void *p) {
+  if(!p)return;
+  for(unsigned i=0;i<sizeof(reservations)/sizeof(reservations[0]);i++) {
+    if(reservations[i].p!=p)continue;
+    live_bytes-=reservations[i].bytes;reservations[i].p=NULL;
+    break;
+  }
+  free(p);
+}
+#endif
+
+static void original_layout_matches(const DndModel *m,const unsigned char *p,unsigned length) {
+  unsigned skin_offset=dnd_model_u32(p+16+4*16+4);
+  assert(!m->package_compact && !memcmp(m->package,p,length));
+  /* Skin is after the texture holes. Check the original file offset as well
+   * as serialized bytes, since a reconstructed snapshot alone could pass. */
+  assert(m->skins==1 && m->skin[0].data==m->package+skin_offset+8);
+}
+
+#if defined(DND_MODEL_PACKAGE_COMPACTION) && DND_MODEL_PACKAGE_COMPACTION
 static void package_compaction_tests(void) {
   unsigned length,payload;unsigned char *package=compaction_package(&length,&payload);
-  unsigned char *source=malloc(length);assert(source);memcpy(source,package,length);
-  int a=load(source,length);memset(source,0,length);free(source);
+#ifdef DND_TEST_TRACK_MODEL_PEAK
+  assert(!live_bytes);peak_bytes=0;
+  unsigned char *source=dnd_test_model_aligned_alloc(32,(length+31u)&~31u);
+#else
+  unsigned char *source=malloc(length);
+#endif
+  assert(source);memcpy(source,package,length);
+  int a=load(source,length);
+#ifdef DND_TEST_TRACK_MODEL_PEAK
+  size_t original_charge=(length+63u)&~31u;
+  assert(peak_bytes==live_bytes+original_charge);
+  printf("Opt-in package peak with source live: %zu bytes; aligned steady: %zu bytes.\n",peak_bytes,live_bytes);
+#endif
+  memset(source,0,length);
+#ifdef DND_TEST_TRACK_MODEL_PEAK
+  dnd_test_model_free(source);
+#else
+  free(source);
+#endif
   int b=load(package,length);DndModel *first=dnd_model_find(a,false),*second=dnd_model_find(b,false);
   assert(first->package_compact&&second->package_compact);
   unsigned compact_bytes=first->bytes;
@@ -49,6 +104,7 @@ static void package_compaction_tests(void) {
   int tight=dnd_model_begin_data(package,length,(int)original_bytes);assert(tight);
   DndModel *uncompacted=dnd_model_find(tight,false);
   assert(!uncompacted->package_compact&&uncompacted->bytes==original_bytes);
+  original_layout_matches(uncompacted,package,length);
   snapshot_matches(tight,package,length);assert(dnd_model_dispose(tight)==0);
   int physical=dnd_model_stat(b,6);assert(dnd_model_dispose(a)==0);
   assert(dnd_model_stat(b,6)==physical);snapshot_matches(b,package,length);
@@ -94,3 +150,41 @@ static void package_compaction_tests(void) {
   assert(dnd_aram_dispose(store)==0);no_leaks();free(package);
   printf("Model package compaction: %u pixel bytes removed per resident package; exact snapshots, shared lifetime, sliced cancellation and budgets passed.\n",payload);
 }
+#else
+static void package_compaction_tests(void) {
+  unsigned length,payload;
+  unsigned char *package=compaction_package(&length,&payload);
+#ifdef DND_TEST_TRACK_MODEL_PEAK
+  assert(!live_bytes);peak_bytes=0;
+  unsigned char *source=dnd_test_model_aligned_alloc(32,(length+31u)&~31u);
+#else
+  unsigned char *source=malloc(length);
+#endif
+  assert(source);memcpy(source,package,length);
+  int model=load(source,length);
+  DndModel *m=dnd_model_find(model,false);
+  original_layout_matches(m,package,length);
+#ifdef DND_TEST_TRACK_MODEL_PEAK
+  assert(peak_bytes==live_bytes);
+  printf("Default package peak with source live: %zu bytes (no second package).\n",peak_bytes);
+  dnd_test_model_free(source);
+#else
+  free(source);
+#endif
+  snapshot_matches(model,package,length);
+  DndArray *part=array(length);memcpy(part->data,package,length);
+  assert(dnd_model_unload(model)==0 && dnd_model_restore_begin(model)==0);
+  assert(dnd_model_copy(model,0,part,(int)length,1)==0 && dnd_model_restore_end(model,1)==0);
+  original_layout_matches(m,package,length);
+  int store=backing(length);
+  begin(model,store,0);assert(finish(model,0)==1);
+  begin(model,store,1);assert(finish(model,0)==1);
+  original_layout_matches(m,package,length);
+  snapshot_matches(model,package,length);
+  assert(dnd_model_dispose(model)==0 && dnd_aram_dispose(store)==0);
+  no_leaks();free(part);free(package);
+#ifdef DND_TEST_TRACK_MODEL_PEAK
+  assert(!live_bytes);
+#endif
+}
+#endif

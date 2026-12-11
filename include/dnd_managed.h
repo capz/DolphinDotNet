@@ -114,10 +114,18 @@ typedef struct {
     uint8_t *start;
     size_t capacity;
     size_t used;
-    void *blocks;     /* First physical block, or NULL for an empty heap. */
-    void *free_list;  /* Free blocks only; live blocks need no allocator search. */
+    void *blocks;     /* Private: first physical block, or NULL. */
+    void *free_list;  /* Private: free blocks only. */
     size_t collections;
 } DndManagedHeap;
+
+typedef struct {
+    size_t live_bytes;     /* Occupied spans, including headers and alignment. */
+    size_t live_blocks;
+    size_t hole_bytes;     /* Interior free spans, including reusable headers. */
+    size_t hole_blocks;
+    size_t tail_bytes;     /* Untouched/reclaimed space after the physical extent. */
+} DndManagedHeapStats;
 
 typedef struct {
     DndObject ***slots;
@@ -201,6 +209,10 @@ extern const DndType DND_TYPE_PATH_TOO_LONG_EXCEPTION;
 extern const DndType DND_TYPE_OBJECT_DISPOSED_EXCEPTION;
 
 void dnd_managed_heap_init(DndManagedHeap *heap, void *memory, size_t size);
+/* O(blocks), no allocation or collection. Call at a serialized/quiescent point.
+ * "Live" means allocated since the last sweep, not necessarily reachable.
+ * A NULL heap returns zero statistics. No private header/link ABI is exposed. */
+DndManagedHeapStats dnd_managed_heap_stats(const DndManagedHeap *heap);
 DndObject *dnd_object_new(DndManagedHeap *heap, const DndType *type);
 DndString *dnd_string_from_utf16(DndManagedHeap *heap,const uint16_t *chars,uint32_t length);
 DndString *dnd_string_from_utf8(DndManagedHeap *heap, const char *text);

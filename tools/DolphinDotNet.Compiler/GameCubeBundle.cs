@@ -353,6 +353,8 @@ internal static class GameCubeBundle
         {
             builder.AppendLine("DND_MANAGED_HEAP_BYTES ?= " + (firmwareHeap ? "8388608" : "262144"));
             builder.AppendLine("CFLAGS += -DDND_MANAGED_HEAP_BYTES=$(DND_MANAGED_HEAP_BYTES)");
+            builder.AppendLine("DND_MODEL_PACKAGE_COMPACTION ?= 0");
+            builder.AppendLine("CFLAGS += -DDND_MODEL_PACKAGE_COMPACTION=$(DND_MODEL_PACKAGE_COMPACTION)");
         }
         // Keep the reporting slot even when the app has not enabled/drawn the overlay yet.
         builder.AppendLine("LDFLAGS := " + (debugSymbols ? "-g3 -gdwarf-4" : "-g") +

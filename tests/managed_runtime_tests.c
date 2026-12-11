@@ -224,6 +224,46 @@ static void allocator_fragmentation_contracts(void) {
     assert(heap.used == 0);
 }
 
+static void heap_accounting_contracts(void) {
+    _Alignas(8) uint8_t memory[2048];
+    DndManagedHeap heap;
+    dnd_managed_heap_init(&heap, memory, sizeof(memory));
+    DndManagedHeapStats empty = dnd_managed_heap_stats(&heap);
+    assert(empty.tail_bytes == sizeof(memory) && !empty.live_blocks && !empty.hole_blocks);
+    DndObject *parent = NULL;
+    DndObject **slots[] = { &parent };
+    DndGcFrame frame;
+    dnd_gc_frame_push(&frame, slots, 1);
+    TestNode *first = (TestNode *)dnd_object_new(&heap, &NODE_TYPE);
+    size_t span = heap.used;
+    DndObject *discard = dnd_object_new(&heap, &NODE_TYPE);
+    TestNode *last = (TestNode *)dnd_object_new(&heap, &NODE_TYPE);
+    assert(first && discard && last && dnd_object_new(&heap, &NODE_TYPE));
+    parent = &last->object;
+    last->child = &first->object;
+    first->child = parent;
+    first->value = 42;
+    for (unsigned round = 0; round < 4; ++round) {
+        dnd_gc_collect(&heap, NULL);
+        const size_t collections = heap.collections;
+        DndManagedHeapStats stats = dnd_managed_heap_stats(&heap);
+        assert(stats.live_bytes == 2 * span && stats.live_blocks == 2);
+        assert(stats.hole_bytes == span && stats.hole_blocks == 1);
+        assert(stats.tail_bytes == sizeof(memory) - 3 * span);
+        assert(heap.collections == collections && first->value == 42 && last->child == &first->object);
+        dnd_gc_set_stress(true);
+        assert(dnd_object_new(&heap, &NODE_TYPE) == discard);
+        dnd_gc_set_stress(false);
+        stats = dnd_managed_heap_stats(&heap);
+        assert(stats.live_blocks == 3 && stats.live_bytes == 3 * span && !stats.hole_blocks);
+    }
+    parent = NULL;
+    dnd_gc_collect(&heap, NULL);
+    empty = dnd_managed_heap_stats(&heap);
+    assert(empty.tail_bytes == sizeof(memory) && !empty.live_bytes && !empty.hole_bytes);
+    dnd_gc_frame_pop(&frame);
+}
+
 static void reverse_graph_contracts(void) {
     static _Alignas(8) uint8_t memory[256 * 1024];
     DndManagedHeap heap;
@@ -282,6 +322,7 @@ static void reverse_graph_contracts(void) {
 
 int main(void) {
     allocator_fragmentation_contracts();
+    heap_accounting_contracts();
     reverse_graph_contracts();
     builtin_message_contracts();
     shaped_array_contracts();
