@@ -1,5 +1,5 @@
-#ifndef IPL_TEST_AESND_H
-#define IPL_TEST_AESND_H
+#ifndef PLATFORM_TEST_AESND_H
+#define PLATFORM_TEST_AESND_H
 #include <stdbool.h>
 #include <stdint.h>
 typedef uint32_t u32;

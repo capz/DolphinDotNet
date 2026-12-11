@@ -68,8 +68,9 @@ synthetically. All six profiles resolve in NTSC 1.0/1.2 and PAL 1.2 research inp
 `SystemResources.CreateTexture` returns the existing `Texture2D`: native formats,
 indexed palettes, alpha, mip conversion, sampler state and GPU cache/lifetime
 rules are those of `Texture2D.FromBti`. Only immutable metadata is cached; native
-texture objects are never shared implicitly. `SystemFont.Load` wraps the existing
-`IplFont` implementation, which remains supported with its original API.
+texture objects are never shared implicitly. `SystemFont.Load` wraps
+`Dolphin.Graphics.PlatformFont`. The platform font type retains the same loading,
+measurement, and drawing methods after the rename.
 
 ## IPL menu audio
 
@@ -343,7 +344,7 @@ frames, underruns and faults. Four native PCM chunks isolate the producer from
 the callback; callbacks perform bounded native copies without managed access,
 allocation, blocking locks, file I/O or score decoding. Repeated underruns or malformed
 score execution fault the session and produce silence; dispose a faulted session
-and prepare a replacement. See [qualification](ipl-complete-audio-progress.md)
+and prepare a replacement. See [qualification](platform-complete-audio-progress.md)
 for measured profiles, comparison limits and emulator/hardware distinctions.
 
 ## Optional startup rendition

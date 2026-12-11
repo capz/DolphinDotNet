@@ -1,4 +1,4 @@
-#include "dnd_ipl_player.h"
+#include "dnd_platform_player.h"
 #include <aesndlib.h>
 #include <assert.h>
 #include <stdio.h>
@@ -31,14 +31,14 @@ static void pull(void *context,uint8_t *out,unsigned frames) {
   for(unsigned i=0;i<frames*4;i++,supplied++)out[i]=(uint8_t)supplied;
 }
 int main(void) {
-  assert(dnd_ipl_backend_start(&supplied,pull)&&enabled==1&&buffers==1&&supplied==2304);
-  assert(!dnd_ipl_backend_start(&supplied,pull));
+  assert(dnd_platform_backend_start(&supplied,pull)&&enabled==1&&buffers==1&&supplied==2304);
+  assert(!dnd_platform_backend_start(&supplied,pull));
   for(unsigned i=0;i<1000;i++)callback(&voice,VOICE_STATE_STREAM);
   assert(supplied==consumed&&buffers==1001);
-  AESNDPB retired=voice;AESNDVoiceCallback stale=callback;dnd_ipl_backend_stop(&supplied);
+  AESNDPB retired=voice;AESNDVoiceCallback stale=callback;dnd_platform_backend_stop(&supplied);
   unsigned before=supplied;stale(&voice,VOICE_STATE_STREAM);assert(supplied==before&&!callback&&muted==1);
-  assert(dnd_ipl_backend_start(&supplied,pull));before=supplied;
+  assert(dnd_platform_backend_start(&supplied,pull));before=supplied;
   stale(&retired,VOICE_STATE_STREAM);assert(supplied==before);
   callback(&voice,VOICE_STATE_STREAM);assert(supplied==before+1152);
-  dnd_ipl_backend_stop(&supplied);puts("IPL AESND backend: double-buffer priming, 288-frame pulls, continuous PCM and callback teardown passed");
+  dnd_platform_backend_stop(&supplied);puts("IPL AESND backend: double-buffer priming, 288-frame pulls, continuous PCM and callback teardown passed");
 }

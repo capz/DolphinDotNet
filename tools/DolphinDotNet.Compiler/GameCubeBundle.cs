@@ -242,8 +242,8 @@ internal static class GameCubeBundle
         }
 
         var sources = new[] {
-            "aram", "audio", "audio_gamecube", "ipl_audio", "ipl_sequence", "ipl_mixer", "ipl_player", "ipl_player_gamecube", "async_runtime", "bcl", "card_transaction", "console_overlay", "debug_heartbeat", "debug_automation", "asset_corpus", "asset_fixture", "asset_compat", "disc_gamecube", "fst",
-            "fst_gamecube", "iso_file", "dol", "dol_gamecube", "launch", "hardware", "gc_stw", "graphics_gx", "graphics_device", "draw_resources", "ipl_font", "gx_raw", "gx_guard", "input", "input_gamecube",
+            "aram", "audio", "audio_gamecube", "platform_audio", "platform_sequence", "platform_mixer", "platform_player", "platform_player_gamecube", "async_runtime", "bcl", "card_transaction", "console_overlay", "debug_heartbeat", "debug_automation", "asset_corpus", "asset_fixture", "asset_compat", "disc_gamecube", "fst",
+            "fst_gamecube", "iso_file", "dol", "dol_gamecube", "launch", "hardware", "gc_stw", "graphics_gx", "graphics_device", "draw_resources", "platform_font", "gx_raw", "gx_guard", "input", "input_gamecube",
             "main", "managed_runtime", "system_firmware", "numeric", "model", "model_obj", "model_source", "model_ufbx", "model_animation",
             "model_graphics", "model_transform", "tls", "network", "network_gamecube",
             "network_gamecube_backend", "network_link_gamecube", "performance", "platform_gamecube", "platform_entropy",
@@ -347,7 +347,7 @@ internal static class GameCubeBundle
             (overlayTelemetry ? " -DDND_DEBUG_TELEMETRY" : "") +
             (overlayTelemetry ? " -DDND_DEBUG_AUTOMATION" : "") +
             (sampleControls ? " -DDND_SAMPLE_CONTROLS" : "") + (usesNetworking ? " -DDND_TLS" : "") +
-            (usesEntropy ? " -DDND_PLATFORM_ENTROPY" : "") + (systemAudio ? " -DDND_IPL_AUDIO" : "") +
+            (usesEntropy ? " -DDND_PLATFORM_ENTROPY" : "") + (systemAudio ? " -DDND_PLATFORM_AUDIO" : "") +
             (launchContext ? " -DDND_CAPTURE_LAUNCH_ARGUMENTS" : ""));
         if (!isWiiU)
         {

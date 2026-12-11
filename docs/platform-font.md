@@ -1,11 +1,11 @@
 # Native IPL font
 
-`IplFont.Load()` reads the console's firmware font through libogc `SYS_InitFont`
+`PlatformFont.Load()` reads the console's firmware font through libogc `SYS_InitFont`
 and `SYS_GetFontTexel`. There is no bundled font, ROM dump, or desktop font
 dependency. When the firmware font is unavailable, loading fails explicitly.
 
 ```csharp
-using var font = IplFont.Load(); // application executor, between frames
+using var font = PlatformFont.Load(); // application executor, between frames
 using var ui = new Draw2D(GraphicsDevice.Default);
 // Inside a device frame:
 ui.Begin();
@@ -25,8 +25,8 @@ this additional residency; `NativeBytes` reports the owned atlas only. Dispose
 each font to retire its atlas. `dnd_draw_shutdown` releases the shared decode.
 Loading during an active frame or off the application executor is rejected.
 
-`tests/ipl_font_test.c` uses a synthetic provider, checks every extracted pixel
+`tests/platform_font_test.c` uses a synthetic provider, checks every extracted pixel
 across tile boundaries, ANSI/Shift-JIS metadata, cache reuse/shutdown and failure
-paths. `tests/IplFontSmoke` exercises managed measurement and batched rendering
+paths. `tests/PlatformFontSmoke` exercises managed measurement and batched rendering
 on the AOT/native path. Emulator font availability depends on its configured
 system font support; physical GameCube validation remains a separate check.

@@ -3,7 +3,7 @@ namespace Dolphin.Graphics;
 
 /// <summary>Printable ASCII from the console's IPL firmware, loaded through
 /// libogc. No firmware font bytes are embedded in the application.</summary>
-public sealed class IplFont : IDisposable
+public sealed class PlatformFont : IDisposable
 {
     public Texture2D Texture {get;}
     public int CellWidth=>metrics[0];
@@ -18,15 +18,15 @@ public sealed class IplFont : IDisposable
     public int NativeBytes {get{Check();return Texture.NativeBytes;}}
     private readonly int[] metrics;
     private bool disposed;
-    private IplFont(Texture2D texture,int[] metrics){Texture=texture;this.metrics=metrics;}
+    private PlatformFont(Texture2D texture,int[] metrics){Texture=texture;this.metrics=metrics;}
     /// <summary>Call between frames on the application executor. Throws when
     /// the firmware font is unavailable; never substitutes an unrelated font.</summary>
-    public static IplFont Load(bool linear=true)
+    public static PlatformFont Load(bool linear=true)
     {
-        var metrics=new int[8+95*5];var texture=Texture2D.CreateIplFont(metrics,linear);
-        return new IplFont(texture,metrics);
+        var metrics=new int[8+95*5];var texture=Texture2D.CreatePlatformFont(metrics,linear);
+        return new PlatformFont(texture,metrics);
     }
-    internal void Check(){if(disposed)throw new ObjectDisposedException("IplFont");Texture.Check();}
+    internal void Check(){if(disposed)throw new ObjectDisposedException("PlatformFont");Texture.Check();}
     private static int Index(char c)=>c>=32&&c<=126?c-32:'?'-32;
     internal RectF Glyph(char c,out int advance)
     {Check();int at=8+Index(c)*5;advance=metrics[at+4];return new RectF(metrics[at],metrics[at+1],metrics[at+2],metrics[at+3]);}

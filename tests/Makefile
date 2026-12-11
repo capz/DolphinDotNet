@@ -16,7 +16,7 @@ launch_context_test: launch_context_test.c ../source/launch.c ../include/dnd_lau
 card_blocks_test: card_blocks_test.c ../include/dnd_card_blocks.inc
 	$(CC) $(CFLAGS) card_blocks_test.c -o $@
 
-test: ipl_font_test aram_broker_test
+test: platform_font_test aram_broker_test
 test: defrag_ownership_test defrag_planner_test verified_copy_test evacuation_journal_test evacuation_test
 test: defrag_batch_test defrag_rebuild_test
 test: raw_move_codec_test
@@ -59,7 +59,7 @@ test: card_manager_test mesh_streams_test display_mode_test graphics_resource_bo
 	./mesh_streams_test
 	./display_mode_test
 	./full_aa_test
-	./ipl_font_test
+	./platform_font_test
 	./graphics_resource_boundaries_test
 	./graphics_phase_two_test
 	./graphics_submission_test
@@ -111,8 +111,8 @@ test: card_manager_test mesh_streams_test display_mode_test graphics_resource_bo
 	./dol_test
 	./launch_context_test
 
-ipl_font_test: ipl_font_test.c ../source/ipl_font.c ../include/dnd_ipl_font.h ipl_font_stub/ogc/system.h
-	$(CC) $(CFLAGS) -DDND_IPL_FONT_TEST -Iipl_font_stub ipl_font_test.c ../source/ipl_font.c -o $@
+platform_font_test: platform_font_test.c ../source/platform_font.c ../include/dnd_platform_font.h platform_font_stub/ogc/system.h
+	$(CC) $(CFLAGS) -DDND_PLATFORM_FONT_TEST -Iplatform_font_stub platform_font_test.c ../source/platform_font.c -o $@
 
 file_optimize_test: file_optimize_test.c ../source/file_optimize.c ../source/verified_copy.c
 	$(CC) $(CFLAGS) $^ -o $@
@@ -217,7 +217,7 @@ clean:
 	rm -f defrag_batch_test
 	rm -f defrag_rebuild_test
 	rm -f card_manager_test
-	rm -f ipl_font_test
+	rm -f platform_font_test
 	rm -f display_mode_test full_aa_test
 	rm -f graphics_resource_boundaries_test
 	rm -f graphics_phase_two_test graphics_submission_test render_state_gx_test canvas_rectangle_test indexed_mesh_gx_test array_fast_test overlay_list_test

@@ -44,7 +44,7 @@ merging remains a separate manual action.
 | --- | --- | --- |
 | 1 | Bounded read-only EXI; explicit file source/fallback; retail headers, revision/source metadata, descrambling and independent encoding evidence; cancellation and ownership | No physical console run |
 | 2 | Bounded Yay0 inventory/extraction, J3D1 section metadata, six named textures, nine named models and compact/extended WSYS/AW | Qualified against NTSC 1.0/1.2 and PAL 1.2; unseen or ambiguous layouts fail |
-| 3 | Existing caller-owned Texture2D/BTI pipeline, metadata-only caching, SystemFont facade and unchanged IplFont compatibility | Physical texture/font comparisons unavailable |
+| 3 | Existing caller-owned Texture2D/BTI pipeline, metadata-only caching, SystemFont facade and unchanged PlatformFont compatibility | Physical texture/font comparisons unavailable |
 | 4 | Original adjacent stereo archive association, exact 174,067 samples/channel at 32 kHz, native memory-backed Sound/Music, no temporary files | Physical stereo output unverified |
 | 5 | Original J3D1 geometry/topology, attributes, rigid matrices and hierarchy through the shared importer; separate authored MAT1 TEV/channel/projection/raster state and embedded textures | One channel/stage and at most one generator; unseen fog/NBT/multistage programs reject; original lighting unmeasured |
 | 6 | Optional elapsed-time startup controller and existing GX renderer; five original models, tiles, cube/camera motion, logo/letters, colors, transparency, projection and deterministic seek/captures | Motion curves, camera framing, tile placement and headlight are reconstructed; no pixel-identical physical IPL claim |
