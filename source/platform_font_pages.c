@@ -2,21 +2,14 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define CELL 32
-#define TILE 4
-#define TILE_BYTES (TILE * TILE * 2)
-#define ATLAS_COLUMNS (DND_PLATFORM_WIDTH / CELL)
+#define CELL DND_PLATFORM_CELL
+#define ATLAS_COLUMNS DND_PLATFORM_COLUMNS
 #define PAGE_COLUMNS (DND_PLATFORM_PAGE_SIZE / CELL)
 
 struct DndPlatformFontPages {
-    uint8_t atlas[DND_PLATFORM_WIDTH * DND_PLATFORM_HEIGHT * 2];
+    uint8_t atlas[DND_PLATFORM_BYTES];
     int32_t metadata[DND_PLATFORM_METADATA];
 };
-
-static size_t tile_offset(int x, int y, int width)
-{
-    return ((size_t)y * (width / TILE) + x) * TILE_BYTES;
-}
 
 static void trim_glyph(DndPlatformFontPages *pages, int glyph)
 {
@@ -25,9 +18,7 @@ static void trim_glyph(DndPlatformFontPages *pages, int glyph)
     int left = width, top = height, right = -1, bottom = -1;
     for (int y = 0; y < height; y++) {
         for (int x = 0; x < width; x++) {
-            size_t offset = tile_offset((sx + x) / TILE, (sy + y) / TILE, DND_PLATFORM_WIDTH);
-            offset += (y % TILE * TILE + x % TILE) * 2;
-            if (!pages->atlas[offset]) continue;
+            if (!(pages->atlas[dnd_platform_font_offset(sx+x,sy+y)] >> 4)) continue;
             if (x < left) left = x;
             if (x > right) right = x;
             if (y < top) top = y;
@@ -79,12 +70,15 @@ int dnd_platform_font_page_read(const DndPlatformFontPages *pages, int page,
     for (int cell = 0; cell < DND_PLATFORM_GLYPHS_PER_PAGE; cell++) {
         int glyph = page * DND_PLATFORM_GLYPHS_PER_PAGE + cell;
         if (glyph >= DND_PLATFORM_GLYPHS) break;
-        int sx = glyph % ATLAS_COLUMNS * (CELL / TILE), sy = glyph / ATLAS_COLUMNS * (CELL / TILE);
-        int dx = cell % PAGE_COLUMNS * (CELL / TILE), dy = cell / PAGE_COLUMNS * (CELL / TILE);
-        for (int row = 0; row < CELL / TILE; row++) {
-            memcpy(pixels + tile_offset(dx, dy + row, DND_PLATFORM_PAGE_SIZE),
-                   pages->atlas + tile_offset(sx, sy + row, DND_PLATFORM_WIDTH),
-                   (CELL / TILE) * TILE_BYTES);
+        int sx = glyph % ATLAS_COLUMNS * CELL, sy = glyph / ATLAS_COLUMNS * CELL;
+        int dx = cell % PAGE_COLUMNS * CELL, dy = cell / PAGE_COLUMNS * CELL;
+        /* Preserve the page API's GX IA8 (4x4) layout, including white edges. */
+        for (int row = 0; row < CELL; row++) for (int col = 0; col < CELL; col++) {
+            unsigned alpha = pages->atlas[dnd_platform_font_offset(sx+col,sy+row)] >> 4;
+            int x = dx + col, y = dy + row;
+            size_t at = ((y/4)*(DND_PLATFORM_PAGE_SIZE/4)+x/4)*32 + (y%4*4+x%4)*2;
+            pixels[at] = (uint8_t)(alpha * 17);
+            pixels[at+1] = 255;
         }
     }
     return 1;
