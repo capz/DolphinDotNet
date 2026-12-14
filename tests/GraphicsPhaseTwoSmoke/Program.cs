@@ -24,6 +24,7 @@ internal static class Program
         using var tabs=new BitmapTextLayout(font,"\t\t",1);if(tabs.LineCount!=8)return 2;
         using var empty=new BitmapTextLayout(font,"");if(empty.GlyphCount!=0||empty.NativeBytes!=0)return 3;
         try{new BitmapTextLayout(font,"A",.5f);return 4;}catch(ArgumentException){}
+        var ascii=new byte[]{65,64,65};
         using var mask=Font.FromAlpha(new byte[16],4,4,1,1,64,16);
         using var shared=mask.Share();
         mask.Dispose();
@@ -44,6 +45,8 @@ internal static class Program
         Equal(proportional.MeasureText("A@\t\r\nA").Y,9);
         var bounds=proportional.GlyphBounds(" A",2);
         Equal(bounds.X,4);Equal(bounds.Y,4);Equal(bounds.Width,2);Equal(bounds.Height,2);
+        Equal(proportional.MeasureAscii(ascii,2,2).X,10);
+        try{proportional.MeasureAscii(ascii,4);return 30;}catch(ArgumentOutOfRangeException){}
         using var paged=new TextLayout(proportional,"A@A",5,TextAlignment.Right);
         if(paged.LineCount!=2||paged.GlyphCount!=3||paged.NativeBytes!=3*6*36)return 29;
         var builder=new Geometry2DBuilder(1024);
@@ -85,7 +88,8 @@ internal static class Program
         try{capture.Capture(new Viewport(0,0,12,12));return 12;}catch(InvalidOperationException){}
         draw.Begin(new Camera2D{Zoom=2});draw.DrawGeometry(geometry,new Vector2(2,3),Color32.White);
         draw.SetSampler(sampler);
-        draw.DrawText(proportional,"A@AB",default,Color32.White,2,35,new Vector2(2,2),3);
+        draw.DrawText(proportional,"A@AB",default,Color32.White,2,35,new Vector2(2,2),3,.9f);
+        draw.DrawText(proportional,ascii,2,default,Color32.White);
         paged.Draw(draw,default,Color32.White);
         layout.Draw(draw,new Vector2(5,5),Color32.White);empty.Draw(draw,default,Color32.White);
         draw.PushClip(0,0,0,0);draw.DrawGeometry(geometry);draw.PopClip();capture.Draw(draw,new RectF(0,0,4,4),Color32.White);draw.End();device.EndFrame();

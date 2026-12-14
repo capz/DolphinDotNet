@@ -34,7 +34,7 @@ public sealed class TextLayout : IDisposable
 
         // Measure once and build once. Keep adjacent pages together without
         // sorting glyphs that may overlap. No per-glyph position objects.
-        var widths=new float[text.Length*4+1];
+        float[]? widths=alignment==TextAlignment.Left?null:new float[text.Length*4+1];
         var counts=new int[font.PageCount==1?1:text.Length];
         int page=-1,count=0,visible=0;
         var pen=new TextCursor();
@@ -57,7 +57,7 @@ public sealed class TextLayout : IDisposable
                 if(glyph.Source.Width==0||glyph.Source.Height==0)continue;
                 var texture=font.GetPage(glyph.Page);
                 if(builder==null)builder=new Geometry2DBuilder(counts[built]*6,texture);
-                float extra=width-widths[pen.Line]*scale;
+                float extra=widths==null?0:width-widths[pen.Line]*scale;
                 float left=alignment==TextAlignment.Center?extra*.5f:alignment==TextAlignment.Right?extra:0;
                 var destination=glyph.Place(left+pen.X*scale,pen.Line*font.LineHeight*scale,scale);
                 builder.AddSprite(new TextureRegion(texture,glyph.Source),destination,Color32.White);

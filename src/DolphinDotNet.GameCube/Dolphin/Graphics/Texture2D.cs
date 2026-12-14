@@ -44,6 +44,15 @@ public sealed partial class Texture2D : IDisposable
         if(token==0)throw new ArgumentException("Invalid or unsupported PNG, dimensions, decoding budget or active frame.");
         return new Texture2D(token);
     }
+    /// <summary>Decode only PNG coverage into tintable GX IA4. RGB is ignored.
+    /// Uses the same input and decoder limits as FromPng.</summary>
+    public static Texture2D FromPngAlpha(byte[] png,bool linear=false)
+    {
+        if(png==null)throw new ArgumentNullException("png");
+        int token=NativeGraphics.TexturePngAlpha(png,linear?1:0);
+        if(token==0)throw new ArgumentException("Invalid or unsupported PNG, dimensions, decoding budget or active frame.");
+        return new Texture2D(token);
+    }
     /// <summary>Create a GX-tiled, uncompressed-or-CMPR texture ready for repeated
     /// full-image replacement. Input bytes must use native GX tile order.</summary>
     public static Texture2D CreateNative(int width,int height,NativeTextureFormat format,bool linear=true)

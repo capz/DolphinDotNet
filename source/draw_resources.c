@@ -367,7 +367,21 @@ int dnd_texture_create(int w,int h,DndArray *rgba,int linear) {
     if(texture_size(w,h,6)<0 || !rgba || rgba->element_size!=1 || rgba->elements_are_references || rgba->length!=(uint32_t)(w*h*4))return 0;
     return texture_rgba(w,h,rgba->data,linear);
 }
-int dnd_texture_png(DndArray *png,int linear) {
+static int texture_alpha(int w,int h,const unsigned char *rgba,int linear) {
+    int bytes=texture_size(w,h,2);
+    int token=create(TEXTURE,bytes,32);
+    Resource *r=find(token,TEXTURE);
+    if(!r)return 0;
+    r->width=w;r->height=h;r->format=2;r->linear=linear!=0;
+    unsigned char *out=r->data;
+    for(int ty=0;ty<h;ty+=4)for(int tx=0;tx<w;tx+=8)
+        for(int y=ty;y<ty+4;y++)for(int x=tx;x<tx+8;x++){
+            unsigned a=x<w&&y<h?rgba[4*(y*w+x)+3]:0;
+            *out++=(unsigned char)((a+8)/17*16+15);
+        }
+    dnd_draw_backend_flush(r->data,bytes,2);return token;
+}
+static int texture_png(DndArray *png,int linear,bool mask) {
     if(dnd_device_active() || dnd_raw_depth() || !png || png->element_size!=1 || png->elements_are_references || png->length>1024*1024)return 0;
     const unsigned char *data=png->data;
     if(!png_envelope(data,png->length))return 0;
@@ -375,10 +389,12 @@ int dnd_texture_png(DndArray *png,int linear) {
     if(!stbi_info_from_memory(data,(int)png->length,&w,&h,&channels) || texture_size(w,h,6)<0)return 0;
     unsigned char *rgba=stbi_load_from_memory(data,(int)png->length,&w,&h,&channels,4);
     if(!rgba)return 0;
-    int token=texture_rgba(w,h,rgba,linear);
+    int token=mask?texture_alpha(w,h,rgba,linear):texture_rgba(w,h,rgba,linear);
     stbi_image_free(rgba);
     return token;
 }
+int dnd_texture_png(DndArray *png,int linear) {return texture_png(png,linear,false);}
+int dnd_texture_png_alpha(DndArray *png,int linear) {return texture_png(png,linear,true);}
 int dnd_texture_dimension(int token,int axis) { Resource *r=find(token,TEXTURE);return !r?-1:axis==0?r->width:axis==1?r->height:axis==3?r->levels:r->format; }
 static bool matrix(DndArray *a,float *out) {
     if(!a || a->element_size!=4 || a->elements_are_references || a->length!=16) return false;

@@ -107,6 +107,7 @@ internal static class NativeStorageBindings
         ["TextureCreateRange"]=("dnd_texture_create_range","iiaii",false),
         ["TextureCreate"]=("dnd_texture_create","iiai",false),
         ["TexturePng"]=("dnd_texture_png","ai",false),
+        ["TexturePngAlpha"]=("dnd_texture_png_alpha","ai",false),
         ["FontPackage"]=("dnd_texture_font_package","ai",false),
         ["TexturePackage"]=("dnd_texture_package","ai",false),
         ["PlatformFontCreate"]=("dnd_texture_platform_font","ai",false),

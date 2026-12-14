@@ -20,8 +20,8 @@ public readonly struct FontGlyph
         Source=source;Advance=advance;Offset=offset;Page=page;Scale=scale;
     }
 
-    internal RectF Place(float x,float y,float scale)
-        =>new RectF(x+Offset.X*scale,y+Offset.Y*scale,Source.Width*Scale*scale,Source.Height*Scale*scale);
+    internal RectF Place(float x,float y,float scale,float stretch=1)
+        =>new RectF(x+Offset.X*scale*stretch,y+Offset.Y*scale,Source.Width*Scale*scale*stretch,Source.Height*Scale*scale);
 }
 
 /// <summary>Fixed-cell, proportional, or firmware text. Load between frames.
@@ -233,6 +233,23 @@ public sealed class Font : IDisposable
         var pen=new TextCursor();
         for(int i=0;i<text.Length;i++)pen.Step(this,text[i],0);
         return new Vector2(pen.Width*scale,(pen.Line*(float)LineHeight+CellHeight)*scale);
+    }
+
+    /// <summary>Measure a prefix of a reusable ASCII buffer without allocating a string.</summary>
+    public Vector2 MeasureAscii(byte[] text,int length,float scale=1)
+    {
+        ValidateAscii(text,length,scale);
+        var pen=new TextCursor();
+        for(int i=0;i<length;i++)pen.Step(this,(char)text[i],0);
+        return new Vector2(pen.Width*scale,(pen.Line*(float)LineHeight+CellHeight)*scale);
+    }
+
+    internal void ValidateAscii(byte[] text,int length,float scale)
+    {
+        Check();
+        if(text==null)throw new ArgumentNullException(nameof(text));
+        if(length<0||length>text.Length)throw new ArgumentOutOfRangeException(nameof(length));
+        if(!(scale>0&&scale<=1024))throw new ArgumentOutOfRangeException(nameof(scale));
     }
 
     /// <summary>Bounds of visible quads, including glyph offsets and excluding blank advances.</summary>

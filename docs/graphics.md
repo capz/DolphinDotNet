@@ -163,14 +163,17 @@ These factories own their textures. Use `Share()` for independently disposable
 handles to the same pages and metrics. The last handle releases owned textures.
 
 `Font.FromTexture` borrows a fixed grid. `Font.FromAtlas` borrows pages and
-copies a table of `FontGlyph` entries. Supply one source rectangle, pen offset,
+copies a table of `FontGlyph` entries. Embedded PNG masks can be loaded
+as IA4 pages using `Texture2D.FromPngAlpha` before calling either factory. Supply one source rectangle, pen offset,
 advance, scale and page number per character. Leave gaps at default for
 fallback to `?`. Use an empty rectangle with a positive advance for a space.
 Dispose borrowed textures after the last user. `NativeBytes` counts page
 payloads per font. Use `GraphicsDevice.NativeBytes` for total device allocation.
 
 Immediate drawing reuses the draw context's sprite buffers in input order.
-Use `visibleCharacters` for progressive text. Rotation uses degrees around
+Use `visibleCharacters` for progressive text and `stretch` for horizontal
+scaling. For frequently updated numbers, `MeasureAscii` and the byte array
+`DrawText` overload accept a buffer and a length without creating a string. Rotation uses degrees around
 an origin given in scaled pixels relative to the draw position. A retained
 `TextLayout` stores geometry for adjacent page runs and borrows its font.
 Dispose it first. Measurement, layout and drawing use the same advances,
