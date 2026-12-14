@@ -24,6 +24,31 @@ internal static class Program
         using var tabs=new BitmapTextLayout(font,"\t\t",1);if(tabs.LineCount!=8)return 2;
         using var empty=new BitmapTextLayout(font,"");if(empty.GlyphCount!=0||empty.NativeBytes!=0)return 3;
         try{new BitmapTextLayout(font,"A",.5f);return 4;}catch(ArgumentException){}
+        var ascii=new byte[]{65,64,65};
+        using var mask=Font.FromAlpha(new byte[16],4,4,1,1,64,16);
+        using var shared=mask.Share();
+        mask.Dispose();
+        try{mask.MeasureText("A");return 26;}catch(ObjectDisposedException){}
+        if(shared.NativeBytes!=32||shared.MeasureText("A\tB").X!=6)return 27;
+        var dnft=new byte[256];dnft[0]=68;dnft[1]=78;dnft[2]=70;dnft[3]=84;
+        dnft[4]=dnft[8]=dnft[12]=1;dnft[16]=64;dnft[20]=16;dnft[24]=224;
+        for(int i=0;i<package.Length;i++)dnft[32+i]=package[i];
+        using var loaded=Font.FromPackage(dnft);
+        if(loaded.NativeBytes!=192||loaded.Texture.MipLevels!=3)return 28;
+        var glyphs=new FontGlyph[34];
+        glyphs[0]=new FontGlyph(default,1);
+        glyphs[31]=new FontGlyph(new RectF(0,0,1,2),2);
+        glyphs[33]=new FontGlyph(new RectF(1,1,2,2),3,new Vector2(1,2),1,.5f);
+        using var proportional=Font.FromAtlas(new[]{texture,loaded.Texture},glyphs,4,5);
+        glyphs[33]=default;
+        Equal(proportional.MeasureText("A@\t\r\nA").X,9);
+        Equal(proportional.MeasureText("A@\t\r\nA").Y,9);
+        var bounds=proportional.GlyphBounds(" A",2);
+        Equal(bounds.X,4);Equal(bounds.Y,4);Equal(bounds.Width,2);Equal(bounds.Height,2);
+        Equal(proportional.MeasureAscii(ascii,2,2).X,10);
+        try{proportional.MeasureAscii(ascii,4);return 30;}catch(ArgumentOutOfRangeException){}
+        using var paged=new TextLayout(proportional,"A@A",5,TextAlignment.Right);
+        if(paged.LineCount!=2||paged.GlyphCount!=3||paged.NativeBytes!=3*6*36)return 29;
         var builder=new Geometry2DBuilder(1024);
         builder.AddGradient(new RectF(0,0,20,10),Color32.White,Color32.Black,Color32.White,Color32.Black);
         builder.AddCircle(new Vector2(30,30),5,Color32.White,8);
@@ -50,7 +75,7 @@ internal static class Program
         try{new SceneCapture(device,4,4,NativeTextureFormat.I8);return 21;}catch(ArgumentException){}
         var projected=new Material{Texture=rgbCapture.Texture,TextureCoordinates=TextureCoordinateMode.ScreenProjection};
         var camera=new Camera();var renderer=new Renderer();var material=new Material{Cull=CullMode.None,Sampler=sampler};var transform=new Transform();
-        using var draw=new Draw2D(device);
+        using var draw=new Draw2D(device,new Draw2DOptions{SpriteCapacity=2});
         device.BeginFrame(Color32.Black);
         try{device.ConfigureSampling(default);return 19;}catch(InvalidOperationException){}
         renderer.Begin3D(camera);renderer.DrawMesh(plane,material,transform);renderer.DrawMesh(box,material,transform);
@@ -63,6 +88,9 @@ internal static class Program
         try{capture.Capture(new Viewport(0,0,12,12));return 12;}catch(InvalidOperationException){}
         draw.Begin(new Camera2D{Zoom=2});draw.DrawGeometry(geometry,new Vector2(2,3),Color32.White);
         draw.SetSampler(sampler);
+        draw.DrawText(proportional,"A@AB",default,Color32.White,2,35,new Vector2(2,2),3,.9f);
+        draw.DrawText(proportional,ascii,2,default,Color32.White);
+        paged.Draw(draw,default,Color32.White);
         layout.Draw(draw,new Vector2(5,5),Color32.White);empty.Draw(draw,default,Color32.White);
         draw.PushClip(0,0,0,0);draw.DrawGeometry(geometry);draw.PopClip();capture.Draw(draw,new RectF(0,0,4,4),Color32.White);draw.End();device.EndFrame();
         layout.Dispose();try{layout.Draw(draw,default,Color32.White);return 13;}catch(ObjectDisposedException){}

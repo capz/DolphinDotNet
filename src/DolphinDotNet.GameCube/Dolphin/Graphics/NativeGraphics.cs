@@ -68,6 +68,8 @@ internal static class NativeGraphics
     internal static int TextureCreateRange(int width,int height,byte[] rgba,int offset,int linear)=>throw Unsupported();
     internal static int TextureCreate(int width,int height,byte[] rgba,int linear) => throw Unsupported();
     internal static int TexturePng(byte[] png,int linear) => throw Unsupported();
+    internal static int TexturePngAlpha(byte[] png,int linear) => throw Unsupported();
+    internal static int FontPackage(byte[] package,int linear) => throw Unsupported();
     internal static int TexturePackage(byte[] package,int linear) => throw Unsupported();
     internal static int TextureSampler(int token,int wrapS,int wrapT,int minFilter,int magFilter,float lodBias) => throw Unsupported();
     internal static int TextureDimension(int token,int axis) => throw Unsupported();

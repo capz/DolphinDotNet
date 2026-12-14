@@ -293,6 +293,16 @@ to 8 MiB; invalid images, exhausted budgets and active frames throw
 `ArgumentException`. Decode once during asset loading. See
 [HttpTexture](../samples/HttpTexture/README.md) for `HttpClient` → PNG → screen.
 
+### Font and TextLayout
+
+Use `Font.FromSystem()` for the console font, `Font.LoadAsync(path)` for DNFT,
+`Font.FromTexture` or `Font.FromAlpha` for fixed cells, and `Font.FromAtlas`
+for proportional glyphs and multiple pages. All support `MeasureText`,
+`GlyphBounds`, `GetGlyph`, `Draw2D.DrawText` and reusable `TextLayout`.
+See [drawing text](graphics.md#drawing-text) for memory and ownership.
+`PlatformFont`, `SystemFont`, `BitmapFont` and `BitmapTextLayout` remain
+available as compatibility wrappers.
+
 ### BitmapFont
 
 Bitmap glyph atlas for text drawing and measurement; can load `.dndfont` packages.

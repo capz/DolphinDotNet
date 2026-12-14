@@ -44,6 +44,15 @@ public sealed partial class Texture2D : IDisposable
         if(token==0)throw new ArgumentException("Invalid or unsupported PNG, dimensions, decoding budget or active frame.");
         return new Texture2D(token);
     }
+    /// <summary>Decode only PNG coverage into tintable GX IA4. RGB is ignored.
+    /// Uses the same input and decoder limits as FromPng.</summary>
+    public static Texture2D FromPngAlpha(byte[] png,bool linear=false)
+    {
+        if(png==null)throw new ArgumentNullException("png");
+        int token=NativeGraphics.TexturePngAlpha(png,linear?1:0);
+        if(token==0)throw new ArgumentException("Invalid or unsupported PNG, dimensions, decoding budget or active frame.");
+        return new Texture2D(token);
+    }
     /// <summary>Create a GX-tiled, uncompressed-or-CMPR texture ready for repeated
     /// full-image replacement. Input bytes must use native GX tile order.</summary>
     public static Texture2D CreateNative(int width,int height,NativeTextureFormat format,bool linear=true)
@@ -106,6 +115,12 @@ public sealed partial class Texture2D : IDisposable
     }
     internal void PublishDetached()
         => GraphicsDevice.Check(NativeGraphics.TexturePublishStaged(Token),"Cannot publish staged GX texture inside raw commands.");
+    internal static Texture2D FromFontPackage(byte[] package,bool linear)
+    {
+        int token=NativeGraphics.FontPackage(package,linear?1:0);
+        if(token==0)throw new ArgumentException("Invalid font texture, budget or active frame.");
+        return new Texture2D(token);
+    }
     public static Texture2D FromPackage(byte[] package,bool linear=false)
     {
         if(package==null)throw new ArgumentNullException("package");int token=NativeGraphics.TexturePackage(package,linear?1:0);

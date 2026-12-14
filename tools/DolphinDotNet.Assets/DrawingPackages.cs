@@ -2,7 +2,7 @@ using System.Buffers.Binary;
 using DolphinDotNet.Imaging;
 namespace DolphinDotNet.Assets;
 
-public enum FontTextureFormat { Rgba8, Ia4 }
+public enum FontTextureFormat { Rgba8, Ia4, Auto }
 
 /// <summary>Offline GX texture packing. Package headers are little endian on every host.</summary>
 public static class DrawingPackages
@@ -59,13 +59,14 @@ public static class DrawingPackages
         Put(data,20,data.Length-32);Put(data,24,levels);payload.ToArray().CopyTo(data,32);return data;
     }
     public static byte[] Font(RasterImage atlas,int cellWidth,int cellHeight,int firstCharacter=32,int characters=96)
-        => Font(atlas,cellWidth,cellHeight,firstCharacter,characters,FontTextureFormat.Rgba8);
+        => Font(atlas,cellWidth,cellHeight,firstCharacter,characters,FontTextureFormat.Auto);
 
     /// <summary>IA4 stores only the source alpha mask, with white intensity for tinting.</summary>
     public static byte[] Font(RasterImage atlas,int cellWidth,int cellHeight,int firstCharacter,int characters,FontTextureFormat format)
     {
         ArgumentNullException.ThrowIfNull(atlas);
         if(cellWidth<=0||cellHeight<=0||atlas.Width%cellWidth!=0||atlas.Height%cellHeight!=0||firstCharacter<0||characters<=0||firstCharacter>65535||characters>65536-firstCharacter||characters>(atlas.Width/cellWidth)*(atlas.Height/cellHeight))throw new ArgumentException("Invalid fixed-cell atlas or character range.");
+        if(format==FontTextureFormat.Auto)format=IsWhiteMask(atlas)?FontTextureFormat.Ia4:FontTextureFormat.Rgba8;
         byte[] texture=format switch
         {
             FontTextureFormat.Rgba8 => Texture(atlas),
@@ -74,6 +75,15 @@ public static class DrawingPackages
         };
         byte[] data=new byte[32+texture.Length];
         Put(data,0,0x54464e44);Put(data,4,1);Put(data,8,cellWidth);Put(data,12,cellHeight);Put(data,16,firstCharacter);Put(data,20,characters);Put(data,24,texture.Length);texture.CopyTo(data,32);return data;
+    }
+    private static bool IsWhiteMask(RasterImage image)
+    {
+        for(int y=0;y<image.Height;y++)for(int x=0;x<image.Width;x++)
+        {
+            var pixel=image[x,y];
+            if(pixel.A!=0&&(pixel.R!=255||pixel.G!=255||pixel.B!=255))return false;
+        }
+        return true;
     }
     private static byte[] AlphaMask(RasterImage image)
     {
