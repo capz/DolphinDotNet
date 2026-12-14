@@ -229,7 +229,26 @@ using(var drawingImage=new RasterImage(5,3,new Rgba32(10,20,30,40)))
     if(packed.Length!=160||BinaryPrimitives.ReadInt32LittleEndian(packed.AsSpan(4,4))!=1||packed[32]!=40||packed[33]!=10||packed[64]!=20||packed[65]!=30||packed[96]!=40||packed[98]!=0)throw new Exception("Drawing texture packing or tile padding.");
     byte[] font=DrawingPackages.Font(drawingImage,1,1,32,15);
     if(font.Length!=192||font[0]!='D'||font[1]!='N'||font[2]!='F'||font[3]!='T'||BinaryPrimitives.ReadInt32LittleEndian(font.AsSpan(24,4))!=packed.Length)throw new Exception("Drawing font header.");
+    if(!font.AsSpan(32).SequenceEqual(packed))throw new Exception("Default font must preserve RGBA8 pixels.");
     try{DrawingPackages.Font(drawingImage,2,2);throw new Exception("Invalid font accepted.");}catch(ArgumentException){}
+}
+
+using(var mask=new RasterImage(17,15))
+{
+    for(int y=0;y<15;y++)for(int x=0;x<17;x++)
+        mask[x,y]=new Rgba32(12,34,56,(byte)(y*17+x+1));
+    byte[] font=DrawingPackages.Font(mask,1,1,32,255,FontTextureFormat.Ia4);
+    int ReadHeader(int at)=>BinaryPrimitives.ReadInt32LittleEndian(font.AsSpan(at,4));
+    if(font.Length!=64+24*16||ReadHeader(24)!=font.Length-32||ReadHeader(32)!=0x58544e44||
+        ReadHeader(36)!=1||ReadHeader(40)!=2||ReadHeader(44)!=17||ReadHeader(48)!=15||ReadHeader(52)!=24*16)
+        throw new Exception("Invalid IA4 font package or texture header.");
+    // Cover every nonzero byte alpha and transparent padding across 12 GX tiles.
+    for(int y=0;y<16;y++)for(int x=0;x<24;x++)
+    {
+        int at=64+(y/4*3+x/8)*32+y%4*8+x%8;
+        int alpha=x<17&&y<15?(int)Math.Round((y*17+x+1)/17.0):0;
+        if(font[at]!=alpha*16+15)throw new Exception($"IA4 mask mismatch at {x},{y}.");
+    }
 }
 
 using(var mipImage=new RasterImage(8,4,new Rgba32(10,20,30,40)))

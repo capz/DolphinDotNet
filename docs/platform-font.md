@@ -18,11 +18,24 @@ line height, ascent and descent. Other code points render `?`; CR/LF and tabs
 are handled by measurement and drawing. `FirmwareEncoding` reports ANSI or
 Shift-JIS; it does not promise Japanese/Unicode text layout.
 
-The owned 512×256 IA8 atlas costs 256 KiB. Firmware decode storage is shared and
-remains alive until graphics shutdown because libogc retains pointers into it:
-131,360 bytes for ANSI or 1,183,488 for Shift-JIS. `SharedFirmwareBytes` reports
-this additional residency; `NativeBytes` reports the owned atlas only. Dispose
-each font to retire its atlas. `dnd_draw_shutdown` releases the shared decode.
+## Memory and lifetime
+
+`PlatformFont.Load()` and `SystemFont.Load()` share a single 512×192 IA4 atlas
+while any handle is live. Six rows of 32×32 cells fit all 95 glyphs. The
+96 KiB texture preserves all four bits of firmware coverage and uses white
+intensity so text can be tinted. Conversion uses one 512-byte I4 scratch cell.
+The native page reader still returns 128×128 IA8 pages.
+
+Each load has independent sampling, metrics and disposal. `NativeBytes` reports
+the texture payload for that handle. `GraphicsDevice.NativeBytes` counts shared
+pixels once. Both counters exclude metadata and firmware decode storage.
+Replacing the entire texture with `ReplaceNative` gives the writer private
+pixels and can require another 96 KiB. Dispose every handle. The last release
+retires the atlas after any pending draws complete.
+
+The shared firmware decode stays alive until graphics shutdown because libogc
+retains pointers into it. `SharedFirmwareBytes` reports 131,360 bytes for ANSI
+or 1,183,488 for Shift-JIS. `dnd_draw_shutdown` releases the decode.
 Loading during an active frame or off the application executor is rejected.
 
 `tests/platform_font_test.c` uses a synthetic provider, checks every extracted pixel

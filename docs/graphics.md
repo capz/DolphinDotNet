@@ -124,13 +124,28 @@ or delegate is required. `DrawCalls` and `Flushes` expose the last batch counts.
 
 ```
 dnd-assets texture INPUT.png OUTPUT.dndtex
-dnd-assets font ATLAS.png OUTPUT.dndfont CELL_WIDTH CELL_HEIGHT [FIRST_CHARACTER] [CHARACTERS]
+dnd-assets font ATLAS.png OUTPUT.dndfont CELL_WIDTH CELL_HEIGHT [FIRST_CHARACTER] [CHARACTERS] [--format rgba8|ia4]
 ```
 
-PNG/JPEG decoding stays in the desktop tool. Textures are padded with transparent
-pixels to GX 4x4 tiles and packed as AR/GB planes. Fonts use a fixed-cell atlas
-with consecutive characters, defaulting to 32–127. The converter writes RGBA8;
-external tools may supply other supported DNTX formats.
+PNG/JPEG decoding stays in the desktop tool. RGBA8 is the default and preserves
+color in GX 4×4 tiles with AR/GB planes. Fonts use a fixed-cell atlas with
+consecutive characters, defaulting to 32–127.
+
+For tintable text, use a transparent PNG with glyph coverage in its alpha channel.
+`--format ia4` ignores RGB, rounds alpha to 16 levels and uses white intensity.
+An opaque background will render as a solid rectangle. The converter pads to GX
+8×4 tiles with transparent white. A 128×72 atlas of 96 glyphs at 8×12 costs
+9 KiB in IA4 or 36 KiB in RGBA8, excluding the 64 bytes of package headers.
+
+```sh
+dnd-assets font ui.png ui.dndfont 8 12 --format ia4
+```
+
+Load the package once with `BitmapFont.LoadAsync` and reuse the instance across
+screens. `DrawText` can change color and scale without another atlas. For
+multiple character mappings over one `Texture2D`, the `BitmapFont` constructor
+borrows that texture. Dispose the texture after all borrowers finish using it.
+See also the [shared firmware font](platform-font.md).
 
 Both package headers use **little-endian** 32-bit integers; native pixel payloads
 retain GX byte order. DNTX is 32 bytes: ASCII `DNTX`, version=1, GX format, width,

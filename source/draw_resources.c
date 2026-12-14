@@ -34,7 +34,7 @@ typedef struct {
     void *allocation;
     unsigned char *data;
     int kind,bytes,generation;
-    bool pending,io_busy;
+    bool pending,io_busy,platform_font;
     bool uniform_color;
     uint32_t mesh_color;
     int holds,geometry,extra_bytes;
@@ -49,6 +49,14 @@ typedef struct {
     int width,height,format,linear,vertices,indices,dynamic,capacity,count,texture,blend,draws,flushes;
 } Resource;
 static Resource slots[SLOTS];
+/* One lazy allocation across all firmware font handles. Sampler state,
+ * generations and deferred retirement remain local to each texture slot. */
+typedef struct {
+    int references;
+    int32_t metadata[DND_PLATFORM_METADATA];
+    unsigned char pixels[DND_PLATFORM_BYTES+31];
+} PlatformAtlas;
+static PlatformAtlas *platform_atlas;
 static int total_bytes,active_canvas;
 static float identity[16]={1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
 static DndDrawVertex staging[768];
@@ -75,24 +83,42 @@ int dnd_effect_resolve(int token,const DndDrawEffect **result) {
     *result=(const DndDrawEffect*)resource->data;
     return 0;
 }
+/* release() clears all fields except the generation. Publish a new token
+ * only after its allocation succeeds, including when reusing shared pixels. */
+static Resource *available_slot(void) {
+    if(dnd_raw_depth())return NULL;
+    for(int i=0;i<SLOTS;i++)
+        if(!slots[i].kind && slots[i].generation<0x1fffff)return &slots[i];
+    return NULL;
+}
+static int activate_slot(Resource *r,int kind) {
+    r->generation++;r->kind=kind;r->levels=1;
+    return (r->generation<<10)|((int)(r-slots)+1);
+}
+static unsigned char *aligned_data(void *base,int alignment) {
+    return (unsigned char*)(((uintptr_t)base+(unsigned)alignment-1)&~((uintptr_t)alignment-1));
+}
+static bool allocate_data(Resource *r,int bytes,int alignment) {
+    if(bytes<=0 || bytes>BUDGET-total_bytes || alignment<32 || alignment>4096 || (alignment&(alignment-1)))return false;
+    size_t padded=((size_t)bytes+31)&~(size_t)31;
+    void *base=malloc(padded+(unsigned)alignment-1);
+    if(!base)return false;
+    r->bytes=bytes;r->allocation=base;r->data=aligned_data(base,alignment);
+    memset(r->data,0,padded);total_bytes+=bytes;
+    return true;
+}
 static int create(int kind,int bytes,int alignment) {
-    if(dnd_raw_depth() || bytes<=0 || bytes>BUDGET-total_bytes || alignment<32 || alignment>4096 || (alignment&(alignment-1))) return 0;
-    for(int i=0;i<SLOTS;i++) if(!slots[i].kind && slots[i].generation<0x1fffff) {
-        Resource *r=&slots[i];
-        size_t padded=((size_t)bytes+31)&~(size_t)31;
-        void *base=malloc(padded+(unsigned)alignment-1);
-        if(!base) return 0;
-        int generation=r->generation+1;
-        memset(r,0,sizeof(*r)); r->generation=generation; r->kind=kind; r->levels=1; r->bytes=bytes; r->allocation=base;
-        r->data=(unsigned char*)(((uintptr_t)base+(unsigned)alignment-1)&~((uintptr_t)alignment-1));
-        memset(r->data,0,padded); total_bytes+=bytes;
-        return (generation<<10)|(i+1);
-    }
-    return 0;
+    Resource *r=available_slot();
+    if(!r||!allocate_data(r,bytes,alignment))return 0;
+    return activate_slot(r,kind);
 }
 static void release(Resource *r) {
     int parent=r->geometry;
-    total_bytes-=r->bytes+r->extra_bytes;free(r->command_allocation);free(r->allocation);
+    if(!r->platform_font || --platform_atlas->references==0){
+        if(r->platform_font)platform_atlas=NULL;
+        total_bytes-=r->bytes;free(r->allocation);
+    }
+    total_bytes-=r->extra_bytes;free(r->command_allocation);
     int generation=r->generation;memset(r,0,sizeof(*r));r->generation=generation;
     Resource *base=parent?held_geometry(parent):NULL;
     if(base&&--base->holds==0&&base->pending)release(base);
@@ -185,11 +211,25 @@ static uint32_t le32(const unsigned char *p) { return (uint32_t)p[0]|(uint32_t)p
 int dnd_texture_platform_font(DndArray *metadata,int linear) {
     dnd_async_require_application_thread();
     if(dnd_exception_pending()||dnd_device_active()||!metadata||metadata->element_size!=4||metadata->elements_are_references||metadata->length!=DND_PLATFORM_METADATA||(linear!=0&&linear!=1))return 0;
-    int bytes=DND_PLATFORM_WIDTH*DND_PLATFORM_HEIGHT*2,token=create(TEXTURE,bytes,32);Resource *r=find(token,TEXTURE);
+    if(!platform_atlas && DND_PLATFORM_BYTES>BUDGET-total_bytes)return 0;
+    Resource *r=available_slot();
     if(!r)return 0;
-    if(!dnd_platform_font_build(r->data,(size_t)bytes,(int32_t*)metadata->data,metadata->length)){release(r);return 0;}
-    r->width=DND_PLATFORM_WIDTH;r->height=DND_PLATFORM_HEIGHT;r->format=3;r->linear=linear!=0;r->levels=1;
-    dnd_draw_backend_flush(r->data,bytes,2);return token;
+    if(!platform_atlas){
+        PlatformAtlas *atlas=malloc(sizeof(*atlas));
+        if(!atlas)return 0;
+        unsigned char *data=aligned_data(atlas->pixels,32);
+        if(!dnd_platform_font_build(data,DND_PLATFORM_BYTES,atlas->metadata,DND_PLATFORM_METADATA)){
+            free(atlas);return 0;
+        }
+        dnd_draw_backend_flush(data,DND_PLATFORM_BYTES,2);
+        atlas->references=0;platform_atlas=atlas;total_bytes+=DND_PLATFORM_BYTES;
+    }
+    platform_atlas->references++;
+    memcpy(metadata->data,platform_atlas->metadata,sizeof(platform_atlas->metadata));
+    r->platform_font=true;r->allocation=platform_atlas;r->data=aligned_data(platform_atlas->pixels,32);
+    r->bytes=DND_PLATFORM_BYTES;r->width=DND_PLATFORM_WIDTH;r->height=DND_PLATFORM_HEIGHT;
+    r->format=2;r->linear=linear!=0;
+    return activate_slot(r,TEXTURE);
 }
 int dnd_texture_package(DndArray *a,int linear) {
     if(dnd_device_active() || !a || a->element_size!=1 || a->elements_are_references || a->length<32) return 0;
@@ -225,6 +265,18 @@ int dnd_texture_allocate_native(int w,int h,int format,int linear) {
     dnd_draw_backend_flush(r->data,bytes,2);
     return token;
 }
+/* Full replacements need private storage but never need the original pixels.
+ * The last handle can take ownership of the existing allocation in place. */
+static bool detach_font(Resource *r) {
+    if(!r->platform_font)return true;
+    if(platform_atlas->references==1)platform_atlas=NULL;
+    else {
+        if(!allocate_data(r,r->bytes,32))return false;
+        platform_atlas->references--;
+    }
+    r->platform_font=false;
+    return true;
+}
 int dnd_texture_update_native(int token,DndArray *payload,int source_offset,int count) {
     Resource *r=find(token,TEXTURE);
     if(dnd_device_active() || dnd_raw_depth() || !r || !payload ||
@@ -234,6 +286,7 @@ int dnd_texture_update_native(int token,DndArray *payload,int source_offset,int 
        (uint32_t)count>payload->length-(uint32_t)source_offset)return -1;
     /* Conservative synchronization: prevent stale queued GX reads before replacement. */
     dnd_draw_backend_wait();
+    if(!detach_font(r))return -1;
     memcpy(r->data,(unsigned char*)payload->data+source_offset,(size_t)count);
     dnd_draw_backend_flush(r->data,count,2);
     return 0;
@@ -246,6 +299,7 @@ int dnd_texture_update_buffer(int texture_token,int buffer_token,int source_offs
        source_offset<0 || count!=texture->bytes || source_offset>source->bytes ||
        count>source->bytes-source_offset)return -1;
     dnd_draw_backend_wait();
+    if(!detach_font(texture))return -1;
     memcpy(texture->data,source->data+source_offset,(size_t)count);
     dnd_draw_backend_flush(texture->data,count,2);
     return 0;
@@ -254,7 +308,7 @@ int dnd_texture_update_buffer(int texture_token,int buffer_token,int source_offs
  * bound in any in-flight GPU command. Do not touch GX on the worker executor. */
 int dnd_texture_stage_array(int token,DndArray *payload,int offset,int count) {
     Resource *r=find(token,TEXTURE);
-    if(!r || !payload || payload->elements_are_references || payload->element_size!=1 ||
+    if(!r || r->platform_font || !payload || payload->elements_are_references || payload->element_size!=1 ||
        offset<0 || count!=r->bytes || (uint32_t)offset>payload->length ||
        (uint32_t)count>payload->length-(uint32_t)offset)return -1;
     memcpy(r->data,(unsigned char*)payload->data+offset,(size_t)count);
@@ -262,7 +316,7 @@ int dnd_texture_stage_array(int token,DndArray *payload,int offset,int count) {
 }
 int dnd_texture_stage_buffer(int token,int buffer_token,int offset,int count) {
     Resource *r=find(token,TEXTURE);
-    if(!r||offset<0||count!=r->bytes)return -1;
+    if(!r||r->platform_font||offset<0||count!=r->bytes)return -1;
     /* Held native source stays readable even if managed Dispose occurred
      * after the asynchronous transfer was queued. */
     uint64_t address=dnd_buffer_held_address(buffer_token,offset,count);

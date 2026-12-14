@@ -112,8 +112,8 @@ test: card_manager_test mesh_streams_test display_mode_test graphics_resource_bo
 	./dol_test
 	./launch_context_test
 
-platform_font_test: platform_font_test.c ../source/platform_font.c ../source/platform_font_pages.c ../include/dnd_platform_font.h ../include/dnd_platform_font_pages.h platform_font_stub/ogc/system.h
-	$(CC) $(CFLAGS) -DDND_PLATFORM_FONT_TEST -Iplatform_font_stub $(filter %.c,$^) -o $@
+platform_font_test: platform_font_test.c ../source/platform_font.c ../source/platform_font_pages.c ../source/draw_resources.c ../include/dnd_platform_font.h ../include/dnd_platform_font_pages.h platform_font_stub/ogc/system.h
+	$(CC) $(CFLAGS) -DDND_PLATFORM_FONT_TEST -Iplatform_font_stub -ffunction-sections -fdata-sections $(filter %.c,$^) $(GC_LDFLAGS) -lm -o $@
 
 model_uv_topology_test: model_uv_topology_test.c ../source/model_uv_topology.c ../include/dnd_model_uv_topology.h
 	$(CC) $(CFLAGS) $(filter %.c,$^) -o $@

@@ -9,15 +9,21 @@ internal static class Program
 {
     private static int Main()
     {
-        var device=GraphicsDevice.Default;using var font=PlatformFont.Load();
-        if(font.NativeBytes!=512*256*2||font.CellWidth<1||font.CellHeight<1||font.LineHeight<1)return 1;
+        var device=GraphicsDevice.Default;
+        int initial=device.NativeBytes;
+        using var font=PlatformFont.Load();
+        if(font.NativeBytes!=96*1024||font.CellWidth<1||font.CellHeight<1||font.LineHeight<1)return 1;
+        if(device.NativeBytes!=initial+font.NativeBytes||font.Texture.Width!=512||font.Texture.Height!=192)return 11;
         var narrow=font.MeasureText("iiii");var wide=font.MeasureText("WWWW");if(wide.X<=0||narrow.X!=font.MeasureText("i").X*4)return 2;
         if(font.MeasureText("A\nB").Y!=font.CellHeight+font.LineHeight)return 3;
         try{font.MeasureText(null!);return 4;}catch(ArgumentNullException){}
         try{font.MeasureText("A",0);return 5;}catch(ArgumentOutOfRangeException){}
-        using(var second=PlatformFont.Load()){if(second.SharedFirmwareBytes!=font.SharedFirmwareBytes)return 6;second.Dispose();try{second.MeasureText("A");return 7;}catch(ObjectDisposedException){}}
+        using(var second=PlatformFont.Load(false))
         using(var facade=SystemFont.Load())
         {
+            if(second.SharedFirmwareBytes!=font.SharedFirmwareBytes||device.NativeBytes!=initial+font.NativeBytes)return 6;
+            second.Dispose();
+            try{second.MeasureText("A");return 7;}catch(ObjectDisposedException){}
             if(facade.CellWidth!=font.CellWidth||facade.LineHeight!=font.LineHeight||facade.MeasureText("A").X!=font.MeasureText("A").X)return 10;
         }
         int before=device.NativeBytes;device.BeginFrame(Color32.Black);

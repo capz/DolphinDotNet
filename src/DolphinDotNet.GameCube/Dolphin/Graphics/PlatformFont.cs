@@ -15,6 +15,8 @@ public sealed class PlatformFont : IDisposable
     public int FirmwareEncoding=>metrics[5];
     /// <summary>Shared SYS_InitFont backing storage, retained until graphics shutdown.</summary>
     public int SharedFirmwareBytes=>metrics[6];
+    /// <summary>Texture payload size. Live fonts share the atlas until a caller
+    /// replaces the pixels. GraphicsDevice.NativeBytes counts shared pixels once.</summary>
     public int NativeBytes {get{Check();return Texture.NativeBytes;}}
     private readonly int[] metrics;
     private bool disposed;
