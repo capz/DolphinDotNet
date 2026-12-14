@@ -233,6 +233,16 @@ using(var drawingImage=new RasterImage(5,3,new Rgba32(10,20,30,40)))
     try{DrawingPackages.Font(drawingImage,2,2);throw new Exception("Invalid font accepted.");}catch(ArgumentException){}
 }
 
+using(var white=new RasterImage(8,4,new Rgba32(255,255,255,200)))
+{
+    white[0,0]=new Rgba32(0,0,0,0);
+    if(DrawingPackages.Font(white,1,1,32,32).Length!=96||
+       DrawingPackages.Font(white,1,1,32,32,FontTextureFormat.Rgba8).Length!=192)
+        throw new Exception("White mask format selection failed.");
+    white[0,0]=new Rgba32(254,255,255,1);
+    if(DrawingPackages.Font(white,1,1,32,32).Length!=192)throw new Exception("Colored glyph lost.");
+}
+
 using(var mask=new RasterImage(17,15))
 {
     for(int y=0;y<15;y++)for(int x=0;x<17;x++)

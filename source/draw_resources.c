@@ -231,9 +231,9 @@ int dnd_texture_platform_font(DndArray *metadata,int linear) {
     r->format=2;r->linear=linear!=0;
     return activate_slot(r,TEXTURE);
 }
-int dnd_texture_package(DndArray *a,int linear) {
-    if(dnd_device_active() || !a || a->element_size!=1 || a->elements_are_references || a->length<32) return 0;
-    const unsigned char *p=a->data;
+static int texture_package(DndArray *a,int linear,unsigned offset) {
+    if(dnd_device_active() || !a || a->element_size!=1 || a->elements_are_references || a->length<offset+32) return 0;
+    const unsigned char *p=a->data+offset;
     unsigned version=le32(p+4),levels=version==1?1:le32(p+24);
     if(memcmp(p,"DNTX",4) || (version!=1&&version!=2) || le32(p+28)!=0 ||
        (version==1&&le32(p+24)!=0) || levels<1 || levels>11)return 0;
@@ -249,11 +249,15 @@ int dnd_texture_package(DndArray *a,int linear) {
             bytes+=texture_size(mw,mh,format);
         }
     }
-    if(le32(p+20)!=(uint32_t)bytes || a->length-32!=(unsigned)bytes)return 0;
+    if(le32(p+20)!=(uint32_t)bytes || a->length-offset-32!=(unsigned)bytes)return 0;
     int token=create(TEXTURE,bytes,32);Resource *r=find(token,TEXTURE);if(!r)return 0;
     r->levels=(int)levels;r->width=w;r->height=h;r->format=format;r->linear=linear!=0;memcpy(r->data,p+32,(size_t)bytes);
     dnd_draw_backend_flush(r->data,bytes,2);return token;
 }
+int dnd_texture_package(DndArray *a,int linear) {return texture_package(a,linear,0);}
+/* The managed reader validates DNFT metadata. Read its embedded DNTX directly
+ * to avoid a second full package allocation on the managed heap. */
+int dnd_texture_font_package(DndArray *a,int linear) {return texture_package(a,linear,32);}
 /* Allocates GX-native tiled texture storage; upload only between frames. */
 int dnd_texture_allocate_native(int w,int h,int format,int linear) {
     int bytes=texture_size(w,h,format);

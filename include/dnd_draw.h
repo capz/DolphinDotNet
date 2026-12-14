@@ -73,6 +73,7 @@ int dnd_texture_replace_rgba(int token,DndArray *rgba,int offset);
 int dnd_texture_create_range(int width,int height,DndArray *rgba,int offset,int linear);
 int dnd_texture_create(int width,int height,DndArray *rgba,int linear);
 int dnd_texture_png(DndArray *png,int linear);
+int dnd_texture_font_package(DndArray *package,int linear);
 int dnd_texture_package(DndArray *package,int linear);
 int dnd_texture_platform_font(DndArray *metadata,int linear);
 int dnd_texture_sampler(int token,int wrap_s,int wrap_t,int min_filter,int mag_filter,float lod_bias);

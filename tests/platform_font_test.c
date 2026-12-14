@@ -106,8 +106,12 @@ static void check_pages(const uint8_t *atlas)
     assert(!dnd_platform_font_page_read(pages, 0, pixels, sizeof(pixels), metadata, DND_PLATFORM_METADATA - 1));
     assert(!dnd_platform_font_page_read(pages, DND_PLATFORM_PAGE_COUNT, pixels, sizeof(pixels), metadata, DND_PLATFORM_METADATA));
     assert(pixels[0] == 23 && metadata[0] == 42);
+    uint8_t compact[DND_PLATFORM_PAGE_IA4_BYTES] = {23};
+    assert(!dnd_platform_font_page_read_ia4(pages, 0, compact, sizeof(compact)-1, metadata, DND_PLATFORM_METADATA));
+    assert(compact[0] == 23);
     for (int page = DND_PLATFORM_PAGE_COUNT - 1; page >= 0; page--) {
         assert(dnd_platform_font_page_read(pages, page, pixels, sizeof(pixels), metadata, DND_PLATFORM_METADATA));
+        assert(dnd_platform_font_page_read_ia4(pages, page, compact, sizeof(compact), metadata, DND_PLATFORM_METADATA));
         assert(metadata[0] == 24 && metadata[1] == 24 && metadata[4] == 26);
         assert(metadata[8] == 0 && metadata[9] == 0 && metadata[10] == 0 && metadata[11] == 0 && metadata[12] == 8);
         assert(metadata[13] == 10 && metadata[14] == 12 && metadata[15] == 3 && metadata[16] == 3);
@@ -115,6 +119,9 @@ static void check_pages(const uint8_t *atlas)
             for (int x = 0; x < 128; x++) {
                 int glyph = page * 16 + y / 32 * 4 + x / 32;
                 size_t offset = ((y / 4 * 32 + x / 4) * 32) + (y % 4 * 4 + x % 4) * 2;
+                size_t tile = (y / 4 * 16 + x / 8) * 32 + y % 4 * 8 + x % 8;
+                assert((compact[tile] >> 4) * 17 == pixels[offset]);
+                assert((compact[tile] & 15) == (pixels[offset+1] >> 4));
                 if (glyph >= DND_PLATFORM_GLYPHS) {
                     assert(pixels[offset] == 0 && pixels[offset + 1] == 0);
                 } else {

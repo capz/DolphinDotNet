@@ -1,11 +1,11 @@
 # Native IPL font
 
-`PlatformFont.Load()` reads the console's firmware font through libogc `SYS_InitFont`
+`Font.FromSystem()` reads the console's firmware font through libogc `SYS_InitFont`
 and `SYS_GetFontTexel`. There is no bundled font, ROM dump, or desktop font
 dependency. When the firmware font is unavailable, loading fails explicitly.
 
 ```csharp
-using var font = PlatformFont.Load(); // application executor, between frames
+using var font = Font.FromSystem(); // application executor, between frames
 using var ui = new Draw2D(GraphicsDevice.Default);
 // Inside a device frame:
 ui.Begin();
@@ -20,11 +20,12 @@ Shift-JIS; it does not promise Japanese/Unicode text layout.
 
 ## Memory and lifetime
 
-`PlatformFont.Load()` and `SystemFont.Load()` share a single 512×192 IA4 atlas
+`Font.FromSystem()`, `PlatformFont.Load()` and `SystemFont.Load()` share a single 512×192 IA4 atlas
 while any handle is live. Six rows of 32×32 cells fit all 95 glyphs. The
 96 KiB texture preserves all four bits of firmware coverage and uses white
 intensity so text can be tinted. Conversion uses one 512-byte I4 scratch cell.
-The native page reader still returns 128×128 IA8 pages.
+Native clients can read 128×128 pages with `dnd_platform_font_page_read_ia4`
+(16 KiB per page) or keep the IA8 `dnd_platform_font_page_read` API (32 KiB).
 
 Each load has independent sampling, metrics and disposal. `NativeBytes` reports
 the texture payload for that handle. `GraphicsDevice.NativeBytes` counts shared

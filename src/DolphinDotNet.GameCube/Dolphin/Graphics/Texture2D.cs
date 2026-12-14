@@ -106,6 +106,12 @@ public sealed partial class Texture2D : IDisposable
     }
     internal void PublishDetached()
         => GraphicsDevice.Check(NativeGraphics.TexturePublishStaged(Token),"Cannot publish staged GX texture inside raw commands.");
+    internal static Texture2D FromFontPackage(byte[] package,bool linear)
+    {
+        int token=NativeGraphics.FontPackage(package,linear?1:0);
+        if(token==0)throw new ArgumentException("Invalid font texture, budget or active frame.");
+        return new Texture2D(token);
+    }
     public static Texture2D FromPackage(byte[] package,bool linear=false)
     {
         if(package==null)throw new ArgumentNullException("package");int token=NativeGraphics.TexturePackage(package,linear?1:0);

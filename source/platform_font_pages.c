@@ -57,12 +57,12 @@ void dnd_platform_font_pages_close(DndPlatformFontPages *pages)
     free(pages);
 }
 
-int dnd_platform_font_page_read(const DndPlatformFontPages *pages, int page,
+static int read_page(const DndPlatformFontPages *pages, int page,
                            uint8_t *pixels, size_t bytes,
-                           int32_t *metadata, size_t count)
+                           int32_t *metadata, size_t count, int compact)
 {
     if (!pages || page < 0 || page >= DND_PLATFORM_PAGE_COUNT ||
-        !pixels || bytes != DND_PLATFORM_PAGE_BYTES || !metadata || count != DND_PLATFORM_METADATA)
+        !pixels || bytes != (compact ? DND_PLATFORM_PAGE_IA4_BYTES : DND_PLATFORM_PAGE_BYTES) || !metadata || count != DND_PLATFORM_METADATA)
         return 0;
 
     memset(pixels, 0, bytes);
@@ -72,6 +72,14 @@ int dnd_platform_font_page_read(const DndPlatformFontPages *pages, int page,
         if (glyph >= DND_PLATFORM_GLYPHS) break;
         int sx = glyph % ATLAS_COLUMNS * CELL, sy = glyph / ATLAS_COLUMNS * CELL;
         int dx = cell % PAGE_COLUMNS * CELL, dy = cell / PAGE_COLUMNS * CELL;
+        if (compact) {
+            /* A 32x4 strip occupies four consecutive tiles in either atlas. */
+            for (int row = 0; row < CELL; row += 4) {
+                size_t at = (dy + row) * DND_PLATFORM_PAGE_SIZE + dx * 4;
+                memcpy(pixels + at, pages->atlas + dnd_platform_font_offset(sx,sy+row), CELL * 4);
+            }
+            continue;
+        }
         /* Preserve the page API's GX IA8 (4x4) layout, including white edges. */
         for (int row = 0; row < CELL; row++) for (int col = 0; col < CELL; col++) {
             unsigned alpha = pages->atlas[dnd_platform_font_offset(sx+col,sy+row)] >> 4;
@@ -82,4 +90,18 @@ int dnd_platform_font_page_read(const DndPlatformFontPages *pages, int page,
         }
     }
     return 1;
+}
+
+int dnd_platform_font_page_read(const DndPlatformFontPages *pages, int page,
+                                uint8_t *pixels, size_t bytes,
+                                int32_t *metadata, size_t count)
+{
+    return read_page(pages, page, pixels, bytes, metadata, count, 0);
+}
+
+int dnd_platform_font_page_read_ia4(const DndPlatformFontPages *pages, int page,
+                                    uint8_t *pixels, size_t bytes,
+                                    int32_t *metadata, size_t count)
+{
+    return read_page(pages, page, pixels, bytes, metadata, count, 1);
 }
