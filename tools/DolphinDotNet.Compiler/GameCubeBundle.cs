@@ -147,7 +147,8 @@ internal static class GameCubeBundle
             // VIDEO corrections, including apps using raw VIDEO bindings.
             Directory.CreateDirectory(Path.Combine(directory, "vendor", "libogc2"));
             foreach (var file in new[] { "build_exi_overlay.sh", "verify_exi_source.py", "verify_video_source.py",
-                                         "build_fat_overlay.py", "prepare_fat_overlay.py", "build_bba_overlay.py" })
+                                         "build_fat_overlay.py", "prepare_fat_overlay.py", "build_bba_overlay.py",
+                                         "patch_bba_driver.py", "native_bba_rx.inc" })
                 // Existing Windows checkouts and packaged compilers can still
                 // contain CRLF even with the repository's LF checkout rule.
                 File.WriteAllText(Path.Combine(directory, "scripts", file),
@@ -377,13 +378,13 @@ internal static class GameCubeBundle
             "-L$(CURDIR)/build/exi-overlay -L$(CURDIR)/build/fat-overlay " : "") + "-L" + library + "/lib");
         if (platform == "gamecube" && usesNetworking)
         {
-            builder.AppendLine("DND_BBA_TCP_WINDOW_BYTES ?= 0");
+            builder.AppendLine("DND_BBA_TCP_WINDOW_BYTES ?= 2920");
             builder.AppendLine("ifneq ($(DND_BBA_TCP_WINDOW_BYTES),0)");
             builder.AppendLine("export BBA_OVERLAY := $(CURDIR)/build/bba-overlay/libbba.a");
             builder.AppendLine("export LIBPATHS := -L$(CURDIR)/build/bba-overlay $(LIBPATHS)");
             builder.AppendLine(".PHONY: dnd-bba");
             builder.AppendLine("dnd-bba: $(BUILD)");
-            builder.AppendLine("\t@python3 scripts/build_bba_overlay.py --window $(DND_BBA_TCP_WINDOW_BYTES)");
+            builder.AppendLine("\t@python3 scripts/build_bba_overlay.py --source \"$(or $(DND_EXI_SOURCE_DIR),build/exi-upstream)\" --window $(DND_BBA_TCP_WINDOW_BYTES)");
             builder.AppendLine("else");
             builder.AppendLine(".PHONY: dnd-bba");
             builder.AppendLine("dnd-bba:");
@@ -395,6 +396,7 @@ internal static class GameCubeBundle
             builder.AppendLine("export EXI_OVERLAY := $(CURDIR)/build/exi-overlay/libogc.a");
             builder.AppendLine("$(EXI_OVERLAY): scripts/build_exi_overlay.sh scripts/verify_exi_source.py scripts/verify_video_source.py vendor/libogc2/exi.c vendor/libogc2/video.c");
             builder.AppendLine("\t@bash scripts/build_exi_overlay.sh");
+            if (usesNetworking) builder.AppendLine("dnd-bba: $(EXI_OVERLAY)");
             builder.AppendLine("export FAT_OVERLAY := $(CURDIR)/build/fat-overlay/libfat.a");
             builder.AppendLine("export DVM_OVERLAY := $(CURDIR)/build/fat-overlay/libdvm.a");
             builder.AppendLine("$(FAT_OVERLAY): scripts/build_fat_overlay.py scripts/prepare_fat_overlay.py");

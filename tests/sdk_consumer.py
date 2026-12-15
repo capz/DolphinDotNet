@@ -51,6 +51,8 @@ def main():
                          'tools/compiler/native/boot/gamecube/LICENSE',
                          'tools/compiler/native/vendor/libogc2/video.c',
                          'tools/compiler/native/scripts/verify_video_source.py',
+                         'tools/compiler/native/scripts/patch_bba_driver.py',
+                         'tools/compiler/native/scripts/native_bba_rx.inc',
                          'tools/build/DolphinDotNet.Build.dll', 'tools/debugger/DolphinDotNet.DebugAdapter.dll'):
             assert required in archive.namelist(), required
     env = os.environ.copy()
