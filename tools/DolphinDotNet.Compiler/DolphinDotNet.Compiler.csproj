@@ -25,5 +25,7 @@
     <Content Include="../../scripts/build_tls.py" Link="native/scripts/build_tls.py" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../../scripts/build_entropy.py" Link="native/scripts/build_entropy.py" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../../scripts/build_bba_overlay.py" Link="native/scripts/build_bba_overlay.py" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="../../scripts/patch_bba_driver.py" Link="native/scripts/patch_bba_driver.py" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="../../scripts/native_bba_rx.inc" Link="native/scripts/native_bba_rx.inc" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
