@@ -174,3 +174,26 @@ DNMD v1 textures. The [neutral studio setup and remaining work](neutral-studio-b
 defines the light/view/color contract and restrictions. Baked highlights do not
 respond to camera orbit or changing lights; this flag is separate from runtime
 GX mapping and explicit diffuse approximation.
+
+### Approved instance tints
+
+A resident standard DNMD model exposes `Model.TintMask`. Bit zero always
+selects Original. Test bit `1 << slot` before calling `instance.SetTint(slot)`
+between frames. Missing, invalid and unsupported palettes expose only bit zero.
+An unavailable slot throws and leaves the previous selection intact. Use zero
+as the fallback for older assets or saved choices that have been removed.
+
+A nonzero selection mixes the final standard GX material RGB toward the
+approved RGB by strength / 255 in one extra TEV stage. Alpha is preserved.
+The selection occupies one word per instance. Textures stay shared. Separate
+draws (including mesh eyes), explicit effect overrides and authored MAT1
+programs retain their own colors.
+
+The optional TNT1 record starts at the next 32-byte boundary after DNMD
+section six or after a 96-byte ATEY record there. Include the 128 bytes in
+the big-endian file length at offset 8. Bytes 0–3 are ASCII TNT1. Bytes
+4–115 are seven stable slots, numbered 1–7. Each holds three RGB bytes,
+one nonzero strength byte and a 1–12 byte printable ASCII label padded on
+the right with zeroes. Unused slots are entirely zero. Bytes 116–123 are
+reserved zero. Bytes 124–127 hold big-endian FNV-1a32 over bytes 0–123.
+Original has no record. Keep slot numbers stable when renaming colors.

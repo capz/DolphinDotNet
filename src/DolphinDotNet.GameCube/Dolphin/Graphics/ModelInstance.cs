@@ -12,6 +12,14 @@ public sealed class ModelInstance : IDisposable
     internal ModelInstance(Model model,int token){Model=model;Token=token;Animator=new Animator(this);}
     internal void Check(){if(disposed)throw new ObjectDisposedException("ModelInstance");Model.CheckInstanceUse();}
     internal void Control(int op,float value){Check();if(NativeModel.ModelControl(Token,op,value)<0)throw new InvalidOperationException("Model is cold, the frame is active, or animation input/budget is invalid.");}
+    /// <summary>Select an approved tint for ordinary DNMD model draws between frames.
+    /// Slot zero restores the original colors. Textures remain shared.</summary>
+    public void SetTint(int slot)
+    {
+        Check();
+        if(NativeModel.ModelTint(Token,slot)<0)
+            throw new ArgumentException("Unavailable tint, unsupported material, inactive model or active frame.");
+    }
     /// <summary>Override local pose relative to the sampled/rest joint. Updates
     /// are between frames and private to this instance; ResetNodeOffset clears it.</summary>
     public void SetNodeOffset(int node,Vector3 translation,Quaternion rotation,Vector3 scale)

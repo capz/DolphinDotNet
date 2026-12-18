@@ -123,7 +123,12 @@ void GX_SetZMode(int e,int c,int w){assert(e&&c==GX_LEQUAL);state.zwrite=w;}
 void GX_SetBlendMode(int m,int s,int d,int op){if(!authored_test)assert(!op);state.blend=m;state.src=s;state.dst=d;}
 void GX_SetAlphaCompare(int c,int cutoff,int op,int other,int ref){if(!authored_test&&!v4_test)assert(!op&&other==GX_ALWAYS&&!ref);state.compare=c;state.cutoff=cutoff;state.compare_op=op;state.compare1=other;state.reference1=ref;}
 void GX_Begin(int p,int f,u16 n){assert(p==GX_TRIANGLES&&f==0&&n==3&&state.count>0);position_index=color_index=uv_index=0;
- for(int i=0;i<state.count;i++){Stage *s=&state.stages[i];assert(s->direct==1&&s->swap==1&&(s->raster==GX_COLOR0A0||(authored_test&&i>0&&s->raster==GX_COLORNULL)));
+ for(int i=0;i<state.count;i++){Stage *s=&state.stages[i];
+ if(i>0&&i==state.count-1&&s->b==GX_CC_C2&&s->c==GX_CC_A2){
+  assert(s->direct==1&&s->swap==1&&s->raster==GX_COLORNULL&&s->tex==GX_TEXMAP_NULL&&s->coord==GX_TEXCOORDNULL);
+  assert(s->a==GX_CC_CPREV&&s->d==GX_CC_ZERO&&s->alpha[3]==GX_CA_APREV);continue;
+ }
+ assert(s->direct==1&&s->swap==1&&(s->raster==GX_COLOR0A0||(authored_test&&i>0&&s->raster==GX_COLORNULL)));
  if(authored_test&&i>0){assert(s->coord==GX_TEXCOORDNULL&&s->tex==GX_TEXMAP_NULL);}
  else if(s->tex==GX_TEXMAP1)assert(state.texgens==2&&s->coord==GX_TEXCOORD1);else {assert(s->coord==(state.texture.data?GX_TEXCOORD0:GX_TEXCOORDNULL));assert(s->tex==(state.texture.data?GX_TEXMAP0:GX_TEXMAP_NULL));}
  if(!authored_test&&!v4_test){assert(s->alpha[0]==GX_CA_ZERO&&s->alpha[1]==(state.texture.data?GX_CA_TEXA:GX_CA_ZERO));
@@ -539,7 +544,29 @@ int main(void) {
  for(int i=0;i<6;i++){Draw a=legacy_batch[permutation[i]],b=record[(before+i)%16];assert_geometry_equal(a,b);assert(a.count==b.count);for(int j=0;j<16;j++)assert_stage_equal(a.stages[j],b.stages[j]);}
  assert(texture_loads-original_loads==5&&dnd_performance_stats()->texture_binds-old_bindings==5);
  assert(dnd_performance_stats()->drawing_api_calls-old_api==1&&dnd_performance_stats()->material_changes-old_changes==3);
- assert(dnd_model_frame_end()==0);free(batch_ids);free(batch_worlds);memcpy(materials,original_materials,sizeof(materials));
+ assert(dnd_model_frame_end()==0);
+ // A sparse, checked palette affects only the selected instance, even when
+ // model batching sorts two draws of the same material next to one another.
+ unsigned char tinted[288]={0};tinted[103]=160;
+ memcpy(tinted+160,"TNT1",4);
+ memcpy(tinted+164,(unsigned char[]){162,146,230,89,'D','u','s','k'},8);
+ unsigned hash=dnd_model_hash(tinted+160,124);
+ for(int i=0;i<4;i++)tinted[284+i]=hash>>(24-8*i);
+ model.package=tinted;model.length=sizeof tinted;
+ tinted[166]^=1;assert(dnd_model_tint(123,1)<0);tinted[166]^=1;
+ assert(!dnd_model_tint(123,1)&&dnd_model_tint(124,2)<0);
+ assert(!dnd_model_frame_begin(camera,camera));before=draws;
+ assert(dnd_model_tint(123,0)<0);
+ assert(!dnd_model_draw_models(batch_ids,batch_worlds,2));
+ for(int i=0;i<6;i+=2){
+    Draw a=record[(before+i)%16],b=record[(before+i+1)%16];
+    assert(a.count==b.count+1);
+    Stage last=a.stages[a.count-1];
+    assert(last.b==6&&last.c==7&&last.alpha[3]==0);
+ }
+ assert(!dnd_model_frame_end()&&!dnd_model_tint(123,0));
+ model.package=NULL;model.length=0;
+ free(batch_ids);free(batch_worlds);memcpy(materials,original_materials,sizeof(materials));
  submission_boundaries(camera,data,indices,&texture);
  assert(dnd_draw_release(dual_alpha_effect)==0&&dnd_draw_release(alpha_effect)==0&&dnd_draw_release(short_effect)==0&&dnd_draw_release(textured)==0&&dnd_draw_release(replacement)==0&&dnd_draw_release(wrong)==0);
  assert(dnd_draw_total_bytes()==0&&dnd_draw_live()==0);
