@@ -29,6 +29,21 @@ static bool model_batch_light_ready,model_batch_vertex_ready;
 #if defined(DND_GAMECUBE_STORAGE) || defined(DND_MODEL_GX_TEST)
 static const DndModel *batch_model;
 static const DndMaterial *batch_material;
+static unsigned batch_tint;
+
+/* Standard DNMD programs use at most three stages and never write register 2.
+ * Lerp after texture and emission, passing through the existing alpha. */
+static void model_tint_stage(u8 stage,unsigned rgba) {
+    GX_SetNumTevStages(stage+1);
+    GX_SetTevDirect(stage);
+    GX_SetTevSwapMode(stage,GX_TEV_SWAP0,GX_TEV_SWAP0);
+    GX_SetTevOrder(stage,GX_TEXCOORDNULL,GX_TEXMAP_NULL,GX_COLORNULL);
+    GX_SetTevColor(GX_TEVREG2,(GXColor){rgba>>24,(rgba>>16)&255,(rgba>>8)&255,rgba&255});
+    GX_SetTevColorIn(stage,GX_CC_CPREV,GX_CC_C2,GX_CC_A2,GX_CC_ZERO);
+    GX_SetTevColorOp(stage,GX_TEV_ADD,GX_TB_ZERO,GX_CS_SCALE_1,GX_TRUE,GX_TEVPREV);
+    GX_SetTevAlphaIn(stage,GX_CA_ZERO,GX_CA_ZERO,GX_CA_ZERO,GX_CA_APREV);
+    GX_SetTevAlphaOp(stage,GX_TEV_ADD,GX_TB_ZERO,GX_CS_SCALE_1,GX_TRUE,GX_TEVPREV);
+}
 static const DndMesh *batch_mesh;
 static const float *batch_skin;
 #endif
@@ -253,7 +268,7 @@ static int draw_model_selected(DndInstance *in,const float world[16],const DndDr
     dnd_performance_add_triangles(mesh->indices / 3);
     unsigned bindings=0;
 #if defined(DND_GAMECUBE_STORAGE) || defined(DND_MODEL_GX_TEST)
-    bool reuse=!authored&&model_batch_active&&anim==NULL&&batch_model==model&&batch_material==mat;
+    bool reuse=!authored&&model_batch_active&&anim==NULL&&batch_model==model&&batch_material==mat&&batch_tint==in->tint_rgba;
     if(!reuse){dnd_draw_backend_restore();dnd_performance_material();}
     Mtx matrix;
     for (int r = 0; r < 3; r++)
@@ -331,6 +346,9 @@ static int draw_model_selected(DndInstance *in,const float world[16],const DndDr
     }
 #if defined(DND_GAMECUBE_STORAGE) || defined(DND_MODEL_GX_TEST)
     if(!reuse)dnd_draw_backend_tev(selected, mat->texture >= 0);
+    if(!reuse && in->tint_rgba && !effect && !authored)
+      model_tint_stage(selected?selected->count:1,in->tint_rgba);
+    batch_tint=in->tint_rgba;
     batch_model=authored?NULL:model;batch_material=!authored&&anim==NULL?mat:NULL;
 #else
     dnd_draw_backend_tev(selected, mat->texture >= 0);

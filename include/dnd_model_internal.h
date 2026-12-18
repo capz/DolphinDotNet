@@ -85,6 +85,7 @@ typedef struct {
   unsigned palette_joints;
   unsigned *draw_order;
   float *draw_depth;
+  unsigned tint_rgba;
 } DndInstance;
 static inline bool dnd_model_translucent(const DndInstance *in,unsigned material) {
   return (in->model->material[material].mode&4)||

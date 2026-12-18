@@ -685,6 +685,43 @@ int dnd_model_step(int token) {
   m->ready = true;
   return 1;
 }
+/* TNT1 is the last 128 bytes after section six, optionally preceded by
+ * a 96-byte ATEY record. Locate it in the resident package, including after
+ * compaction. Missing or invalid optional data always means Original only. */
+static const unsigned char *model_tints(const DndModel *m) {
+  if (!m->ready || !m->package || m->length < 288 || m->authored) return NULL;
+  const unsigned char *p=m->package;
+  unsigned off=dnd_model_u32(p+100), size=dnd_model_u32(p+104);
+  if(off>m->length || size>m->length-off) return NULL;
+  unsigned end=(off+size+31u)&~31u;
+  if(end>m->length || (m->length-end!=128 && m->length-end!=224))return NULL;
+  unsigned start=m->length-128;
+  p+=m->package_compact?model_compact_offset(m,start):start;
+  if(dnd_model_u32(p)!=0x544e5431u || dnd_model_hash(p,124)!=dnd_model_u32(p+124))return NULL;
+  for(unsigned i=4;i<116;i+=16){
+    unsigned color=dnd_model_u32(p+i);
+    bool pad=false;
+    if((color && (!(color&255) || !p[i+4])))return NULL;
+    for(unsigned j=i+4;j<i+16;j++){
+      if(!p[j])pad=true;
+      else if(!color || pad || p[j]<32 || p[j]>126)return NULL;
+    }
+  }
+  for(unsigned i=116;i<124;i++)if(p[i])return NULL;
+  return p;
+}
+
+int dnd_model_tint(int token,int slot) {
+  DndInstance *in=dnd_instance_find(token);
+  if(!in || !in->model->ready || dnd_device_active() || dnd_model_frame_active ||
+     slot<0 || slot>7)return -1;
+  if(!slot){in->tint_rgba=0;return 0;}
+  const unsigned char *p=model_tints(in->model);
+  if(!p || !p[7+16*(slot-1)])return -1;
+  in->tint_rgba=dnd_model_u32(p+4+16*(slot-1));
+  return 0;
+}
+
 int dnd_model_stat(int token, int kind) {
   DndModel *m = dnd_model_find(token, false);
   if (!m)
@@ -708,6 +745,12 @@ int dnd_model_stat(int token, int kind) {
     return (int)m->meshes;
   case 8:
     return !m->residency_disabled && m->length>=160;
+  case 9: {
+    const unsigned char *p=model_tints(m);
+    int mask=1;
+    if(p)for(int i=1;i<=7;i++)if(p[7+16*(i-1)])mask|=1<<i;
+    return mask;
+  }
   default:
     return -1;
   }
