@@ -1,5 +1,50 @@
 # Audio (GameCube)
 
+## Echo sound banks
+
+Export a `.dndsound` bank from Echo in the TexelDolphin repository. Mount storage
+and initialize ARAM first if the game uses it. Keep the bank alive until all
+dependent players and channels have finished.
+
+```cs
+using Dolphin.Audio;
+using var bank = await SoundBank.LoadAsync("sd:/audio/island.dndsound");
+using var theme = bank.CreateArrangement("Town theme");
+theme.SetNumber("passes", 3);
+theme.SetNumber("zone", 0);
+theme.SetBool("festival", false);
+theme.Play();
+
+// From gameplay events on the application thread
+theme.SetNumber("zone", 1);
+theme.SetBool("festival", true);
+using var effect = bank.Play("harbor", loop: false);
+```
+
+`Play(name)` honors the sample's default. The bool overload overrides looping.
+Each trigger starts at the named frame. A linked inner loop plays the lead-in
+once. Arrangement Play nodes always traverse their source once. If and Switch
+read their inputs when the next decision is rendered. Queued audio stays intact.
+Players have independent volume, pitch, typed variables and counters.
+
+Use `SetLoopCount("Verse", 3)` for three total passes, `SetLoopInfinite("Verse")`
+for continuous repetition or `ClearLoopOverride("Verse")` for the authored policy.
+Count targets are whole numbers from 0 to 16777215. A variable target is checked
+on entry and on each return. Zero skips the body. `RequestLoopExit("Verse")`
+takes Done at the next End pass. `Stop()` stops immediately. `GetLoopState`
+reports completed passes and the number left including the current pass.
+`CurrentSample` and `GetLoopState` allocate managed results for inspection.
+
+Each bank holds one copy of interleaved big-endian PCM16 or unencrypted ADX
+in native main memory. ADX validation captures 16 bytes of predictor history per
+sample start. NativeBytes reports resident bank cost. Each active arrangement
+uses an additional voice, a decoder and independent state. This uses the AESND
+streaming callback. Direct ARAM music is a separate fixed-loop API.
+The loader uses the existing 8 MiB default budget with a 16 MiB ceiling.
+The renderer caps control work per buffer and fails closed on broken links.
+See `tests/generate_audio_fixtures.py` for a small DNB1 writer and
+`tests/audio_formats_test.c` for frame-exact native playback checks.
+
 ## Resident GameCube music
 
 Initialize `Dolphin.Memory.Aram` before audio, keeping the default reservation

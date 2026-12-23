@@ -184,6 +184,8 @@ internal static class NativeStorageBindings
         ["AudioStat"]=("dnd_audio_stat","ii",false),
         ["AudioDispose"]=("dnd_audio_dispose","i",false),
         ["AudioPlay"]=("dnd_audio_play","iiff",false),
+        ["AudioBankOpen"]=("dnd_audio_bank_open","isi",false),
+        ["AudioBankCommand"]=("dnd_audio_bank_command","iiisf",false),
         ["AudioPlayRange"]=("dnd_audio_play_range","iiiff",false),
         ["AudioVoiceStat"]=("dnd_audio_voice_stat","i",false),
         ["AudioVoiceControl"]=("dnd_audio_voice_control","iif",false),

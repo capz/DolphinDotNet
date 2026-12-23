@@ -119,3 +119,25 @@ p=adx(3);h(p,16,0);save('zero-cutoff.adx',p)
 p=bytearray(afc());h(p,8,32000)
 for frame in range(4):p[32+frame*9]=0;p[33+frame*9:41+frame*9]=bytes([0x11 if frame%2==0 else 0xee])*8
 save('stereo.afc',p)
+
+# DNB1 independent encoder for the Echo reader tests. Preserve frame 35's
+# ADX predictor history while alternating between two named ranges.
+def sound_bank(payload,codec,frames,channels,rate):
+ def row(*words):
+  return struct.pack('>'+'I'*len(words),*words)
+ def op(*words):
+  return row(*words).ljust(32,b'\0')
+ names=['click','bell','ride','passes','rain','zone','verse']
+ names_data=b''.join((struct.pack('>H',len(k))+k.encode('utf-16be')).ljust(128,b'\0') for k in names)
+ samples=row(0,1,13,0,0)+row(1,35,78,0,3)
+ graph=row(2,0,8,0,0,3)
+ variables=row(3,2,0x40400000)+row(4,0,0)+row(5,1,0)
+ nodes=[
+  op(4,6,1,0,1,6), # loop using passes
+  op(2,1,0,0x3f800000,4,2), # rain
+  op(3,2,0,1,3), # zone 1 -> bell, default -> click
+  op(1,0,5),op(1,1,5),op(5,0),op(1,0,7),op(0)]
+ tables=samples+graph+variables+b''.join(nodes)+row(0x3f800000,4)+names_data
+ return row(0x444e4231,64+len(tables),codec,rate,channels,frames,2,1,3,len(nodes),1,len(names)).ljust(64,b'\0')+tables+payload
+save('tone.dndsound',sound_bank(struct.pack('>100h',*range(100)),1,100,1,32000))
+save('compressed.dndsound',sound_bank(loop_adx(2,0x400),2,117,2,22050))

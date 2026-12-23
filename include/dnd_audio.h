@@ -28,6 +28,9 @@ int dnd_audio_step(int clip);
 int dnd_audio_stat(int clip, int kind);
 int dnd_audio_dispose(int clip);
 int dnd_audio_play(int clip, int loop, float volume, float pitch);
+int dnd_audio_bank_open(int clip, DndString *name, int mode);
+int dnd_audio_bank_command(int clip, int player, int action, DndString *name,
+                           float value);
 /* GameCube source override: play the intro, then repeat [start, end) in sample
  * frames per channel. The shared source metadata is unchanged. */
 int dnd_audio_play_range(int clip, int start, int end, float volume,
