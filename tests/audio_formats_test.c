@@ -471,6 +471,8 @@ int main(int argc, char **argv) {
   assert(complete(memory_token)==1&&!dnd_audio_dispose(memory_token));
   input(root,"stereo.afc",NULL);
   memory_token=start(3,0,1024*1024);assert(memory_token&&complete(memory_token)==1);
+  /* Playback needs the source and its span. Validation scratch has gone. */
+  assert((unsigned)dnd_audio_stat(memory_token,8)==files[0].size+sizeof(DndAudioSpan));
   assert(dnd_audio_stat(memory_token,2)==32000&&dnd_audio_stat(memory_token,3)==2);
   assert(dnd_audio_play(memory_token,0,1,1));uint8_t stereo[4];
   assert(dnd_audio_decode(&decoder[0],stereo,1)==1);

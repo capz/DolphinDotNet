@@ -187,6 +187,11 @@ def main(area):
                 "-DDND_ARAM_MUSIC","-ffunction-sections","-fdata-sections","tests/audio_aram_test.c","source/audio.c",
                 "-Wl,--gc-sections" if __import__("sys").platform!="darwin" else "-Wl,-dead_strip","-lm","-o",binary)
             run(binary)
+            if __import__("sys").platform.startswith("linux"):
+                binary=Path(tmp)/"audio_backend"
+                run("cc","-std=c11","-O1","-Wall","-Wextra","-Werror","-Iinclude","-Itests/audio_sdk",
+                    "tests/audio_backend_test.c","source/audio_gamecube.c","-lm","-o",binary)
+                run(binary)
             for source in ("audio_native_test","audio_formats_test"):
                 binary=Path(tmp)/source
                 run("cc","-D_DARWIN_C_SOURCE","-std=c11","-O1","-Wall","-Wextra","-Werror","-Iinclude",

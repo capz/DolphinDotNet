@@ -55,6 +55,11 @@ or ARAM range is available. Each `Play()` runs independently of music and
 other effects. One-shots end on silence and `Play(true)` repeats only the
 samples. No sample payload remains in native main memory.
 
+PCM clips and voices reserve no codec state. Encoded clips use a temporary
+decoder while loading and release it after validation. Each streaming voice
+allocates its decoder together with its aligned 1,152-byte mix buffer. Both
+are released on stop. No heap allocation occurs in the mixer callback.
+
 Initialize `Dolphin.Memory.Aram` before audio, keeping the default reservation
 or at least 73,728 bytes for AESND. Upload one loop with `AramBuffer.WriteAsync`.
 Wait for the upload to finish, then call this on the application thread.

@@ -38,7 +38,7 @@ typedef struct {
   unsigned input_size[2], input_position[2], requested_format, entry, budget;
   uint8_t *input[2];
   DndAudioSource source;
-  DndAudioDecoder validation;
+  DndAudioDecoder *validation;
   MenuPreparation *menu;
   unsigned preparation_peak;
   struct SoundBankData *bank;
@@ -319,6 +319,10 @@ static int audio_encoded_step(Clip *c) {
     return 0;
   }
   if (!c->parsed) {
+    if (!c->validation) {
+      c->validation = malloc(sizeof(*c->validation));
+      if (!c->validation) return -1;
+    }
     AudioView h = {c->input[0], c->input_size[0], 0},
               body = {c->input[1], c->input_size[1], 0};
     unsigned remaining = c->budget - c->input_size[0] - c->input_size[1] -
@@ -330,7 +334,7 @@ static int audio_encoded_step(Clip *c) {
       c->rate = c->bank->rate;
       c->format = c->bank->channels == 2 ? 3 : 2;
       c->length = c->bank->frames * c->bank->channels * 2;
-      dnd_audio_decoder_init(&c->validation, &c->bank->adx, false);
+      dnd_audio_decoder_init(c->validation, &c->bank->adx, false);
       c->parsed = 1;
       return 0;
     }
@@ -340,23 +344,23 @@ static int audio_encoded_step(Clip *c) {
     c->length = c->source.samples * c->source.channels * 2;
     c->format = c->source.channels == 2 ? 3 : 2;
     c->rate = c->source.rate;
-    dnd_audio_decoder_init(&c->validation, &c->source, false);
+    dnd_audio_decoder_init(c->validation, &c->source, false);
     c->parsed = 1;
   }
   /* Bound every background validation slice; retain compressed input for
    * playback. */
   if (c->bank) {
-    int status = sb_validate_step(c->bank, &c->validation);
+    int status = sb_validate_step(c->bank, c->validation);
     c->ready = status == 1;
     return status;
   }
   uint8_t scratch[1024];
   unsigned frames = sizeof(scratch) / (c->source.channels * 2);
-  unsigned got = dnd_audio_decode(&c->validation, scratch, frames);
-  if (c->validation.failed ||
-      (!got && c->validation.state.position < c->source.samples))
+  unsigned got = dnd_audio_decode(c->validation, scratch, frames);
+  if (c->validation->failed ||
+      (!got && c->validation->state.position < c->source.samples))
     return -1;
-  if (c->validation.state.position < c->source.samples)
+  if (c->validation->state.position < c->source.samples)
     return 0;
   c->ready = 1;
   return 1;
@@ -422,8 +426,14 @@ int dnd_audio_step(int token) {
     return 1;
   if (c->menu)
     return audio_menu_step(c);
-  if (c->encoded)
-    return audio_encoded_step(c);
+  if (c->encoded) {
+    int status = audio_encoded_step(c);
+    if (status == 1) {
+      free(c->validation);
+      c->validation = NULL;
+    }
+    return status;
+  }
   unsigned remain = c->length - c->position;
   unsigned count = remain > 4096 ? 4096 : remain;
   int got = dnd_fs_read_native(c->file, c->pcm + c->position, (int)count);
@@ -448,8 +458,9 @@ int dnd_audio_stat(int token, int kind) {
   Clip *c = find_clip(token);
   if (!c)
     return -1;
+  unsigned validation = c->validation ? sizeof(*c->validation) : 0;
   if (kind == 8 && c->bank)
-    return (int)(c->input_size[0] + sizeof(*c->bank) + sizeof(DndAudioDecoder) +
+    return (int)(c->input_size[0] + sizeof(*c->bank) + validation +
                  (c->bank->pcm ? 0 : sizeof(DndAudioSpan) +
                       c->bank->ns * sizeof(*c->bank->history)));
 #ifdef DND_ARAM_MUSIC
@@ -470,7 +481,7 @@ int dnd_audio_stat(int token, int kind) {
          : kind == 8 ? (int)(c->encoded ? c->input_size[0] + c->input_size[1] +
                                               c->source.span_count *
                                                   sizeof(DndAudioSpan) +
-                                              sizeof(DndAudioDecoder)
+                                              validation
                                         : ((c->length + 31u) & ~31u))
          : kind == 10 ? (int)c->preparation_peak
          : kind == 9 ? c->encoded
@@ -496,6 +507,7 @@ int dnd_audio_dispose(int token) {
     dnd_fs_close(c->auxiliary_file);
   free(c->input[0]);
   free(c->input[1]);
+  free(c->validation);
   free(c->source.span);
   while (c->players) {
     BankPlayer *next = c->players->next;
