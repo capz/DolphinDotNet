@@ -136,6 +136,9 @@ void dnd_audio_backend_control(unsigned slot, int kind, float value,
 void dnd_audio_backend_shutdown(void) {
   if (!ready)
     return;
+#ifdef DND_ARAM_MUSIC
+  dnd_audio_aram_stop();
+#endif
   for (unsigned i = 0; i < 32; i++)
     dnd_audio_backend_stop(i);
   AESND_Reset();

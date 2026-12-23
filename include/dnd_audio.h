@@ -8,6 +8,9 @@
  * run on the background executor; playback requires the application executor.
  */
 int dnd_audio_init(void);
+int dnd_audio_aram_play(int token,int format,int frames,int rate,int volume);
+int dnd_audio_aram_underruns(void);
+void dnd_audio_aram_stop(void);
 int dnd_audio_begin(DndString *path);
 int dnd_audio_begin_source(DndString *path, DndString *data_path, int format,
                              int entry, int budget);

@@ -1,5 +1,33 @@
 # Audio (GameCube)
 
+## Resident GameCube music
+
+Initialize `Dolphin.Memory.Aram` before audio, keeping the default reservation
+or at least 73,728 bytes for AESND. Upload one loop with `AramBuffer.WriteAsync`.
+Wait for the upload to finish, then call this on the application thread.
+
+```cs
+bool playing = AramMusic.TryPlay(buffer, AramMusicFormat.Stereo16, frames, 32000, 0.5f);
+```
+
+Pass the frame count per channel, excluding padding. Rates from 8 to 48 kHz
+are accepted. One voice may run at a time. It holds the range until
+`AramMusic.Stop()` or audio shutdown. You may dispose the buffer immediately
+after a successful call. Never overwrite the range while it is playing.
+
+Mono16 and Stereo16 use signed big-endian PCM. The stock libogc2 AESND DSP
+reads and loops the held range directly. Only applications using this API
+build the verified AESND overlay, which skips the usual CPU refill for that
+voice. The DSP program is unchanged. Use DSP LLE for emulator validation.
+Some Dolphin HLE versions output silence with this mixer.
+
+StereoDspAdpcm uses pairs of 8-byte GameCube DSP ADPCM frames, 14 samples
+per channel, with zero initial history. Pad the payload to 32 bytes. The
+Q11 predictor pairs in order are (0,0), (2048,0), (4096,-2048), (3584,-1536),
+(3072,-1024), (1536,0), (3840,-1824), (1856,-896). Two 4 KiB DMA pages feed
+the CPU decoder, then AESND mixes PCM. `AramMusic.Underruns` counts silent
+refills while the next page is unavailable or the source fails to decode.
+
 `Dolphin.Audio` provides a native AESND (libogc2) implementation with up to
 32 simultaneous PCM output voices, including independent volume, pitch, clip looping,
 and explicit stop/dispose. No custom application-side audio pump is required:
