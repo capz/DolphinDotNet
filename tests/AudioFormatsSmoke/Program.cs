@@ -17,6 +17,8 @@ class Program
         {
             await pcm.WriteAsync(new byte[4096],0,0,4096);
             if(!AramMusic.TryPlay(pcm,AramMusicFormat.Stereo16,1024,32000))return 21;
+            AramMusic.Stop();
+            if(!AramMusic.TryPlayLoop(pcm,AramMusicFormat.Stereo16,1024,32000,137,961))return 23;
         }
         if(AramMusic.Underruns!=0)return 22;
         AramMusic.Stop();

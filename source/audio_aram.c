@@ -31,7 +31,7 @@ typedef struct {
 
 static struct {
     int token;
-    unsigned rate, channels, frames, bytes, address, volume;
+    unsigned rate, channels, loop_start, loop_end, bytes, address, volume;
     AESNDPB *voice;
     MusicStream *stream;
 } music;
@@ -52,18 +52,21 @@ static void page_ready(ARQRequest *request) {
 
 static void activate_page(MusicStream *s, unsigned index, unsigned offset) {
     unsigned length=page_size(offset);
-    if(!offset)dnd_audio_decoder_init(&s->decoder,&s->source,false);
     s->current=index;
     s->source.data=s->data[index];
     s->source.size=length;
-    s->span.first=s->decoder.state.position;
+    s->span.first=offset/16*14;
     s->span.samples=length/16*14;
-    if(s->span.samples>music.frames-s->span.first)s->span.samples=music.frames-s->span.first;
+    if(s->span.samples>music.loop_end-s->span.first)s->span.samples=music.loop_end-s->span.first;
     s->end=s->span.first+s->span.samples;
     unsigned next=offset+length;
-    if(next==music.bytes)next=0;
+    /* ARQ requires 32-byte alignment (28 stereo frames). The decoder
+     * retains both the predictor history and any partially consumed frame. */
+    if(next==music.bytes){
+        if(music.loop_start>=s->span.first)return; /* Loop fits in this page. */
+        next=music.loop_start/28*32;
+    }
     s->next_offset=next;
-    if(music.bytes<=PAGE)return;
     unsigned char *dst=s->data[index^1];
     unsigned count=page_size(next);
     DCInvalidateRange(dst,count);
@@ -74,17 +77,19 @@ static void activate_page(MusicStream *s, unsigned index, unsigned offset) {
 
 static void decode_pcm(MusicStream *s,unsigned char *out,unsigned frames) {
     while(frames) {
-        if(s->decoder.state.position==s->end){
+        unsigned position=s->decoder.state.position;
+        if(position==music.loop_end)position=music.loop_start;
+        if(position<s->span.first || position>=s->end){
             if(s->pending){
                 if(s->underruns<INT_MAX)s->underruns++;
                 memset(out,0,frames*4);
                 return;
             }
-            unsigned index=s->current^(music.bytes>PAGE);
-            if(music.bytes>PAGE)DCInvalidateRange(s->data[index],page_size(s->next_offset));
+            unsigned index=s->current^1;
+            DCInvalidateRange(s->data[index],page_size(s->next_offset));
             activate_page(s,index,s->next_offset);
         }
-        unsigned n=s->end-s->decoder.state.position;
+        unsigned n=s->end-position;
         if(n>frames)n=frames;
         if(!n || dnd_audio_decode(&s->decoder,out,n)!=n){
             if(s->underruns<INT_MAX)s->underruns++;
@@ -107,7 +112,10 @@ static bool start_voice(void) {
     MusicStream *s=music.stream;
     if(s){
         s->source.channels=2;
-        s->source.samples=music.frames;
+        s->source.samples=music.loop_end;
+        s->source.loop_start=music.loop_start;
+        s->source.loop_end=music.loop_end;
+        s->source.has_loop=1;
         s->source.rate=music.rate;
         s->source.codec=1; /* AC_DSP in the pinned SDK. */
         s->source.span_count=1;s->source.span=&s->span;
@@ -116,6 +124,7 @@ static bool start_voice(void) {
         static const int coef[16]={0,0,2048,0,4096,-2048,3584,-1536,
                                    3072,-1024,1536,0,3840,-1824,1856,-896};
         for(int ch=0;ch<2;ch++)memcpy(s->source.coefficients[ch],coef,sizeof(coef));
+        dnd_audio_decoder_init(&s->decoder,&s->source,true);
         activate_page(s,0,0);
         decode_pcm(s,s->pcm,sizeof(s->pcm)/4);
     }
@@ -134,8 +143,9 @@ static bool start_voice(void) {
          * Publish the held ARAM range atomically, bypassing MRAM refill. */
         u32 level;
         _CPU_ISR_Disable(level);
-        pb->buf_curr=pb->buf_start=music.address>>1;
-        pb->buf_end=pb->buf_start+music.frames*music.channels-1;
+        pb->buf_curr=music.address>>1;
+        pb->buf_start=pb->buf_curr+music.loop_start*music.channels;
+        pb->buf_end=pb->buf_curr+music.loop_end*music.channels-1;
         pb->flags=(pb->flags&~VOICE_STOPPED)|VOICE_RUNNING|VOICE_LOOP|DND_RESIDENT;
         _CPU_ISR_Restore(level);
     }
@@ -166,13 +176,20 @@ int dnd_audio_aram_underruns(void) {
 }
 
 int dnd_audio_aram_play(int token,int format,int frames,int rate,int volume) {
+    return dnd_audio_aram_play_loop(token,format,frames,rate,volume,0,frames);
+}
+
+int dnd_audio_aram_play_loop(int token,int format,int frames,int rate,int volume,int start,int end) {
     if(music.token || format<1 || format>STEREO_DSP || frames<1 || frames>16*1024*1024 ||
+       start<0 || start>=end || end>frames ||
        rate<8000 || rate>48000 || volume<0 || volume>256)return 0;
     unsigned bytes=format==STEREO_DSP?(((frames+13)/14*16+31)&~31):frames*format*2;
     unsigned address=dnd_aram_hold_audio(token,bytes);
     if(!address)return 0;
-    music.token=token;music.address=address;music.bytes=bytes;
-    music.rate=rate;music.channels=format==1?1:2;music.frames=frames;music.volume=volume;
+    music.token=token;music.address=address;
+    music.bytes=format==STEREO_DSP?((end+27u)/28)*32:bytes;
+    music.rate=rate;music.channels=format==1?1:2;music.volume=volume;
+    music.loop_start=start;music.loop_end=end;
     if(format==STEREO_DSP){
         music.stream=memalign(32,sizeof(MusicStream));
         if(!music.stream)goto fail;
