@@ -12,8 +12,11 @@ enum {
   SB_LOOP,
   SB_RETURN,
   SB_SET,
-  SB_INPUT
+  SB_INPUT,
+  SB_ARITHMETIC
 };
+enum { SB_ADD, SB_SUBTRACT, SB_MULTIPLY, SB_DIVIDE };
+enum { SB_ARITHMETIC_ERROR = 3 };
 typedef struct SoundBankData {
   const uint8_t *sample, *graph, *var, *node, *cases, *names, *pcm;
   unsigned ns, ng, nv, nn, nc, nk, rate, channels, frames;
@@ -47,6 +50,9 @@ static bool sb_count(float f) {
 /* DNB2 preserves the original operand and node tables. Supplemental rows
  * hold variable identities, constraints, enum options and musical timing. */
 static unsigned sb_kind(unsigned t) { return t == 2 || t == 4 ? t - 1 : t; }
+static bool sb_numeric(unsigned kind) {
+  return kind == 1 || kind == 3 || kind == 6;
+}
 static bool sb_accepts(const SoundBankData *b, unsigned i, float f) {
   unsigned t = sb_word(b->var + i * 12, 1);
   if (!isfinite(f) || (t == 0 && f != 0 && f != 1) ||
@@ -133,6 +139,20 @@ static bool sb_graph_valid(const SoundBankData *b, const uint8_t *g) {
           !sb_in(z, first, count))
         return false;
       break;
+    case SB_ARITHMETIC: {
+      // A, operator, literal Y, Next, optional Y variable (index + 1).
+      unsigned rhs = sb_word(n, 5);
+      if (!b->defs || !sb_numeric(kind) || y > SB_DIVIDE ||
+          !sb_in(sb_word(n, 4), first, count))
+        return false;
+      if (rhs) {
+        if (!sb_in(rhs - 1, v, nv) ||
+            !sb_numeric(sb_kind(sb_word(b->var + (rhs - 1) * 12, 1))))
+          return false;
+      } else if (!isfinite(sb_float(z)) || (y == SB_DIVIDE && sb_float(z) == 0))
+        return false;
+      break;
+    }
     case SB_INPUT:
       if (!b->defs || kind == UINT_MAX)
         return false;
@@ -346,7 +366,7 @@ typedef struct BankPlayer {
   volatile float *values;
   float staged[128];
   volatile unsigned dirty, error;
-  unsigned pending, fade, mixed;
+  unsigned pending, fade, mixed, staged_error;
   uint64_t clock, due;
   const uint8_t *music;
   BankStream active, tail;
@@ -435,12 +455,34 @@ static bool sb_compare(float a, unsigned op, float b) {
   }
 }
 /* Follow only instantaneous operations. During a scheduled decision use
- * scratch values, so Set has no observable effect until the boundary. */
+ * scratch values so writes and diagnostics commit together at the boundary. */
 static bool sb_step(BankPlayer *s, const uint8_t *n, unsigned *pc,
-                    volatile float *values, unsigned *fuel) {
+                    volatile float *values, unsigned *fuel,
+                    volatile unsigned *error) {
   unsigned x = sb_word(n, 1) - s->first_var, y = sb_word(n, 2),
            z = sb_word(n, 3);
   switch (sb_word(n, 0)) {
+  case SB_ARITHMETIC: {
+    unsigned rhs = sb_word(n, 5);
+    float a = values[x], b = rhs ? values[rhs - 1 - s->first_var] : sb_float(z);
+    *pc = sb_word(n, 4);
+    if (y == SB_DIVIDE && b == 0) {
+      *error = SB_ARITHMETIC_ERROR;
+      return true;
+    }
+    float result;
+    switch (y) {
+    case SB_ADD: result = a + b; break;
+    case SB_SUBTRACT: result = a - b; break;
+    case SB_MULTIPLY: result = a * b; break;
+    default: result = a / b; break;
+    }
+    if (sb_accepts(s->bank, s->first_var + x, result))
+      values[x] = result;
+    else
+      *error = SB_ARITHMETIC_ERROR;
+    return true;
+  }
   case SB_SET:
     values[x] = sb_float(y);
     *pc = z;
@@ -490,7 +532,8 @@ static bool sb_advance(BankPlayer *s, unsigned *fuel) {
     case SB_IF:
     case SB_SWITCH:
     case SB_SET:
-      if (!sb_step(s, n, &s->pc, s->values, fuel))
+    case SB_ARITHMETIC:
+      if (!sb_step(s, n, &s->pc, s->values, fuel, &s->error))
         return false;
       break;
     case SB_LOOP: {
@@ -559,7 +602,7 @@ static uint64_t sb_boundary(const BankPlayer *s) {
 }
 static void sb_schedule(BankPlayer *s, unsigned *fuel) {
   unsigned pc = s->pc, previous = s->pending;
-  s->dirty = s->pending = 0;
+  s->dirty = s->pending = s->staged_error = 0;
   for (unsigned i = 0; i < sb_word(s->graph, 5); i++)
     s->staged[i] = s->values[i];
   while (*fuel) {
@@ -571,7 +614,7 @@ static void sb_schedule(BankPlayer *s, unsigned *fuel) {
         bool changed = false;
         for (unsigned i = 0; i < sb_word(s->graph, 5); i++)
           changed |= s->staged[i] != s->values[i];
-        if (!changed)
+        if (!changed && !s->staged_error)
           return;
       }
       s->pending = pc + 1;
@@ -579,7 +622,7 @@ static void sb_schedule(BankPlayer *s, unsigned *fuel) {
         s->due = sb_boundary(s);
       return;
     }
-    if (!sb_step(s, n, &pc, s->staged, fuel))
+    if (!sb_step(s, n, &pc, s->staged, fuel, &s->staged_error))
       break;
   }
   s->error = 1;
@@ -607,6 +650,8 @@ static bool sb_commit(BankPlayer *s) {
   }
   for (unsigned i = 0; i < sb_word(s->graph, 5); i++)
     s->values[i] = s->staged[i];
+  if (s->staged_error)
+    s->error = s->staged_error;
   return !end;
 }
 static bool sb_read(const SoundBankData *b, BankStream *v, uint8_t *dst,

@@ -61,18 +61,26 @@ theme.SetEnumById("intensity", "alert");
 These example IDs must match the actual definitions. Integer inputs are exact
 from −16,777,215 to 16,777,215. Floats are finite binary32. Counts cannot be
 negative. Invalid IDs, types, enum options and out-of-range writes throw.
-Set runs in the graph without consuming audio. Each player owns its values.
+Set and Arithmetic run without consuming audio. Each player owns its values.
+Arithmetic updates a numeric target in place with +, −, × or ÷ and a signed
+literal or numeric variable. The calculation uses single precision. A zero
+divisor, overflow, out-of-range result or fractional result for an integer
+leaves the target unchanged and follows Next. Fixed zero divisors are rejected
+when the bank loads.
+
 ResetVariables restores defaults. Play restarts the frame clock.
 
 Adaptive Play repeats its declared region. A changed input evaluates its Next
-path through If, Switch and Set. The latest valid choice wins through the
-first unrendered frame of the scheduled boundary. Set writes commit there.
+path through If, Switch, Set and Arithmetic. The latest valid choice wins
+through the first unrendered frame of the scheduled boundary. Variable
+writes commit there.
 Another Play in the same synchronization group retains phase. Other targets
 start at their entry frame. Use a regular Play as a one-shot bridge or outro.
 A linear crossfade keeps identical signals at unity and finishes before
 processing more requests. End stops the arrangement. PlaybackError reports
-invalid routing (1) or decode failure (2). A failed target seek keeps the
-current loop. A failed active decoder stops the voice.
+invalid routing (1), decode failure (2) or a skipped arithmetic write (3).
+A failed target seek keeps the current loop. A failed active decoder stops
+the voice.
 
 Scheduling uses a 64-bit rendered-frame clock. Beat and bar boundaries round
 up from the absolute grid. A cue is relative to the Play entry and wraps

@@ -427,6 +427,28 @@ static void check_bank(const char *root) {
   assert(dnd_audio_bank_command(clip, player, 3, NULL, 0) == 1);
   assert(dnd_audio_decode(decoder, buf, 1) == 1 && sample(buf, 0) == 8);
   assert(!dnd_audio_dispose(clip));
+  input(root, "arithmetic.dndsound", NULL);
+  clip = start(14, 0, 8192);
+  assert(clip && complete(clip) == 1);
+  DndString *math = bank_key("math"), *a = bank_key("A"), *y = bank_key("Y");
+  player = dnd_audio_bank_open(clip, math, 3);
+  assert(player > 0);
+  for (int zero = 0; zero <= 1; zero++) {
+    assert(dnd_audio_bank_command(clip, player, 3, NULL, 0) == 1);
+    if (zero)
+      assert(dnd_audio_bank_command(clip, player, 5, y, 0) == 1);
+    assert(dnd_audio_bank_command(clip, player, 1, NULL, 0) > 0);
+    assert(dnd_audio_decode(decoder, buf, 1) == 1 && sample(buf, 0) == 12);
+    int bits = dnd_audio_bank_command(clip, player, 7, a, 0);
+    float result;
+    memcpy(&result, &bits, sizeof(result));
+    assert(result == (zero ? -18.f : 9.f));
+    assert(dnd_audio_bank_command(clip, player, 22, NULL, 0) == (zero ? 3 : 0));
+  }
+  assert(!dnd_audio_dispose(clip));
+  free(math);
+  free(a);
+  free(y);
   free(mode);
   free(high);
   free(score);
