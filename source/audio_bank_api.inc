@@ -83,7 +83,7 @@ int dnd_audio_bank_command(int clip, int player, int action, DndString *key,
       const uint8_t *v = b->var + (i + s->first_var) * 12;
       if (!sb_match(b, sb_word(v, 0), key))
         continue;
-      if ((sb_word(v, 1) == 0) != ((action & 1) == 0))
+      if (sb_kind(sb_word(v, 1)) != (unsigned)(action & 1))
         return -1;
       if (action < 6)
         return sb_set(s, i, action - 4, value);
@@ -93,6 +93,36 @@ int dnd_audio_bank_command(int clip, int player, int action, DndString *key,
       return bits;
     }
     /* This bit pattern is a NaN and cannot be an authored value. */
+    return -1;
+  }
+  // Typed DNB2 writes use stable IDs. Resolve the enum variable on the
+  // application thread before looking up its option in the same definition.
+  if (action == 22)
+    return (int)s->error;
+  if (action >= 17 && action <= 21 && b->defs) {
+    unsigned count = sb_word(s->graph, 5);
+    if (action == 21) {
+      if (!sb_count(value) || value >= count)
+        return -1;
+      unsigned i = (unsigned)value;
+      const uint8_t *d = b->defs + (s->first_var + i) * 24;
+      for (unsigned j = 0; j < sb_word(d, 4); j++) {
+        const uint8_t *o = b->options + 8 * (sb_word(d, 3) + j);
+        if (sb_match(b, sb_word(o, 0), key))
+          return sb_set(s, i, 5, (float)j);
+      }
+      return -1;
+    }
+    const unsigned kinds[] = {0, 3, 6, 5};
+    unsigned kind = kinds[action - 17];
+    for (unsigned i = 0; i < count; i++) {
+      unsigned index = s->first_var + i;
+      if (!sb_match(b, sb_word(b->defs + index * 24, 0), key))
+        continue;
+      if (sb_kind(sb_word(b->var + index * 12, 1)) != kind)
+        return -1;
+      return action == 20 ? (int)i : sb_set(s, i, kind, value);
+    }
     return -1;
   }
   if (action == 8)

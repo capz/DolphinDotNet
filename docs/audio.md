@@ -45,6 +45,44 @@ The renderer caps control work per buffer and fails closed on broken links.
 See `tests/generate_audio_fixtures.py` for a small DNB1 writer and
 `tests/audio_formats_test.c` for frame-exact native playback checks.
 
+### Adaptive Echo arrangements
+
+Banks with adaptive Play, variable blocks, Set or typed inputs use DNB2.
+Existing DNB1 banks and named sample playback keep their original behavior.
+Open a player as above and use the IDs saved in the project. Renames keep IDs.
+
+```cs
+theme.SetBoolById("combat", true);
+theme.SetIntegerById("passes", 3);
+theme.SetFloatById("tension", 0.6f);
+theme.SetEnumById("intensity", "alert");
+```
+
+These example IDs must match the actual definitions. Integer inputs are exact
+from −16,777,215 to 16,777,215. Floats are finite binary32. Counts cannot be
+negative. Invalid IDs, types, enum options and out-of-range writes throw.
+Set runs in the graph without consuming audio. Each player owns its values.
+ResetVariables restores defaults. Play restarts the frame clock.
+
+Adaptive Play repeats its declared region. A changed input evaluates its Next
+path through If, Switch and Set. The latest valid choice wins through the
+first unrendered frame of the scheduled boundary. Set writes commit there.
+Another Play in the same synchronization group retains phase. Other targets
+start at their entry frame. Use a regular Play as a one-shot bridge or outro.
+A linear crossfade keeps identical signals at unity and finishes before
+processing more requests. End stops the arrangement. PlaybackError reports
+invalid routing (1) or decode failure (2). A failed target seek keeps the
+current loop. A failed active decoder stops the voice.
+
+Scheduling uses a 64-bit rendered-frame clock. Beat and bar boundaries round
+up from the absolute grid. A cue is relative to the Play entry and wraps
+with its loop. Immediate means the next unrendered block. AESND requests
+576 mono or 288 stereo frames per refill, plus queued buffers and device
+latency. The renderer never seeks through an entire track in the callback.
+Adaptive ADX banks store 16 bytes of predictor state per 256 source frames
+at load time. Each player holds at most two decoder streams during a fade.
+Bank memory limits still apply.
+
 ## Resident GameCube audio
 
 For short sound effects, call `AramSound.TryCreatePcm8(samples, sampleRate)`

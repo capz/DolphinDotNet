@@ -462,7 +462,7 @@ int dnd_audio_stat(int token, int kind) {
   if (kind == 8 && c->bank)
     return (int)(c->input_size[0] + sizeof(*c->bank) + validation +
                  (c->bank->pcm ? 0 : sizeof(DndAudioSpan) +
-                      c->bank->ns * sizeof(*c->bank->history)));
+                      c->bank->histories * sizeof(*c->bank->history)));
 #ifdef DND_ARAM_MUSIC
   if (kind == 8 && c->aram_token) return 0;
 #endif
