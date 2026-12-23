@@ -26,6 +26,8 @@ internal static class NativeAudio
     internal static int AudioStat(int clip,int kind)=>throw Unsupported();
     internal static int AudioDispose(int clip)=>throw Unsupported();
     internal static int AudioPlay(int clip,int loop,float volume,float pitch)=>throw Unsupported();
+    internal static int AudioBankOpen(int clip,string name,int mode)=>throw Unsupported();
+    internal static int AudioBankCommand(int clip,int player,int action,string? key,float value)=>throw Unsupported();
     internal static int AudioPlayRange(int clip,int startSample,int endSample,float volume,float pitch)=>throw Unsupported();
     internal static int AudioVoiceStat(int voice)=>throw Unsupported();
     internal static int AudioVoiceControl(int voice,int kind,float value)=>throw Unsupported();

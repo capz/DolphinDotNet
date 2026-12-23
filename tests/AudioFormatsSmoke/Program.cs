@@ -91,6 +91,26 @@ class Program
         }
         using(var wav=Sound.Load("sd:/audio/tone.wav",AudioFormat.Wav))
         {if(wav.SampleCount!=32)return 29;}
+        using(var bank=await SoundBank.LoadAsync("sd:/audio/tone.dndsound"))
+        using(var player=bank.CreateArrangement("ride"))
+        using(var loop=bank.Play("bell",true))
+        {
+            player.SetNumber("passes",3);
+            player.SetBool("rain",false);
+            player.SetNumber("zone",1);
+            if(player.GetNumber("passes")!=3||player.GetBool("rain"))return 30;
+            player.SetLoopInfinite("verse");
+            player.Play();
+            if(!player.IsPlaying||!loop.IsPlaying||player.CurrentSample.Length==0)return 31;
+            if(!player.GetLoopState("verse").Active||!player.RequestLoopExit("verse"))return 32;
+            player.Stop();
+            player.ResetVariables();
+            player.ClearLoopOverride("verse");
+            player.SetLoopCount("verse",2);
+            player.Play();
+            player.Volume=.5f;
+            player.Pitch=1.1f;
+        }
         return 0;
     }
 }

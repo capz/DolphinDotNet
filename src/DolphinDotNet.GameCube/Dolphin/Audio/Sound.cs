@@ -11,6 +11,18 @@ public sealed class Sound : IDisposable
     private bool disposed;
     private float volume=1f,pitch=1f;
     private Sound(int token){this.token=token;}
+    internal int BankToken { get { Check(); return token; } }
+    internal static Task<Sound> LoadBankAsync(string path,CancellationToken cancel,int budget)
+    {
+        ValidateSource(path,AudioFormat.Auto,0,budget);
+        var load=new LoadWork(path,cancel,(AudioFormat)14,null,0,budget);
+        Task.Run(load.Step);return load.Completion.Task;
+    }
+    internal static Sound LoadBank(string path,int budget)
+    {
+        ValidateSource(path,AudioFormat.Auto,0,budget);
+        return LoadCore(path,(AudioFormat)14,null,0,budget);
+    }
     internal static Sound FromMenuRecipe(byte[] recipe,int budget,CancellationToken cancellation)
     {
         cancellation.ThrowIfCancellationRequested();Audio.Initialize();
@@ -74,7 +86,12 @@ public sealed class Sound : IDisposable
     /// <summary>Synchronous counterpart to LoadAsync.</summary>
     public static Sound Load(string path,AudioFormat format=AudioFormat.Auto,string? dataPath=null,int entryIndex=0,int nativeBudgetBytes=8*1024*1024)
     {
-        ValidateSource(path,format,entryIndex,nativeBudgetBytes);Audio.Initialize();
+        ValidateSource(path,format,entryIndex,nativeBudgetBytes);
+        return LoadCore(path,format,dataPath,entryIndex,nativeBudgetBytes);
+    }
+    private static Sound LoadCore(string path,AudioFormat format,string? dataPath,int entryIndex,int nativeBudgetBytes)
+    {
+        Audio.Initialize();
         int token=NativeAudio.AudioBeginSource(path,dataPath,(int)format,entryIndex,nativeBudgetBytes);
         if(token==0)throw new IOException("Cannot open audio source or native budget exhausted.");
         try{int status;while((status=NativeAudio.AudioStep(token))==0){}if(status<0)throw new IOException("Invalid or unsupported audio data.");return new Sound(token);}
