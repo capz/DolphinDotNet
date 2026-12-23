@@ -6,6 +6,10 @@
 #define DND_ARAM_TEST
 #include "../source/aram.c"
 
+/* Darwin links the poller's optional graphics release even for raw-memory
+ * tickets. Audio must never own a graphics buffer. */
+int dnd_buffer_unhold(int token){(void)token;abort();}
+
 typedef uint32_t u32;
 typedef struct { int unused; } ARQRequest;
 typedef struct { unsigned buf_curr,buf_start,buf_end,flags,voiceno; } AESNDPB;
