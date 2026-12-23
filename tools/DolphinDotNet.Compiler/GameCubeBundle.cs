@@ -103,6 +103,9 @@ internal static class GameCubeBundle
             x.Name is "networking" or "storage" or "graphics" or "input" or "aram" or "audio"))
             throw new NotSupportedException("Wii U target requires wut-native adapters for I/O, graphics and input. GameCube libogc2 code cannot be linked into an RPX.");
 
+        bool aramMusic = reachable.Contains("Dolphin.Audio.AramMusic", StringComparer.Ordinal);
+        if (platform != "gamecube" && aramMusic)
+            throw new NotSupportedException("ARAM music requires GameCube.");
         if (platform != "gamecube" && reachable.Contains("Dolphin.IO.LaunchContext", StringComparer.Ordinal))
             throw new NotSupportedException("Dolphin.IO.LaunchContext currently supports GameCube incoming launcher arguments only.");
         if (platform != "gamecube" && reachable.Any(t => t is "Dolphin.IO.DolLauncher" or "Dolphin.IO.NativeDol" or "Dolphin.IO.PreparedDol"))
@@ -146,7 +149,7 @@ internal static class GameCubeBundle
             // Every GameCube bundle uses the repository's verified EXI and
             // VIDEO corrections, including apps using raw VIDEO bindings.
             Directory.CreateDirectory(Path.Combine(directory, "vendor", "libogc2"));
-            foreach (var file in new[] { "build_exi_overlay.sh", "verify_exi_source.py", "verify_video_source.py",
+            foreach (var file in new[] { "build_exi_overlay.sh", "build_aesnd_overlay.py", "verify_exi_source.py", "verify_video_source.py",
                                          "build_fat_overlay.py", "prepare_fat_overlay.py", "build_bba_overlay.py",
                                          "patch_bba_driver.py", "native_bba_rx.inc" })
                 // Existing Windows checkouts and packaged compilers can still
@@ -243,7 +246,7 @@ internal static class GameCubeBundle
         }
 
         var sources = new[] {
-            "aram", "audio", "audio_gamecube", "platform_audio", "platform_sequence", "platform_mixer", "platform_player", "platform_player_gamecube", "async_runtime", "bcl", "card_transaction", "console_overlay", "debug_heartbeat", "debug_automation", "asset_corpus", "asset_fixture", "asset_compat", "disc_gamecube", "fst",
+            "aram", "audio", "audio_gamecube", "audio_aram", "platform_audio", "platform_sequence", "platform_mixer", "platform_player", "platform_player_gamecube", "async_runtime", "bcl", "card_transaction", "console_overlay", "debug_heartbeat", "debug_automation", "asset_corpus", "asset_fixture", "asset_compat", "disc_gamecube", "fst",
             "fst_gamecube", "iso_file", "dol", "dol_gamecube", "launch", "hardware", "gc_stw", "graphics_gx", "graphics_device", "draw_resources", "platform_font", "platform_font_pages", "gx_raw", "gx_guard", "input", "input_gamecube",
             "main", "managed_runtime", "system_firmware", "numeric", "model", "model_obj", "model_source", "model_ufbx", "model_animation",
             "model_graphics", "model_transform", "model_uv_topology", "tls", "network", "network_gamecube",
@@ -269,7 +272,7 @@ internal static class GameCubeBundle
             File.Copy(Path.Combine(root, "source", name + ".c"),
                 Path.Combine(directory, "source", name + ".c"), true);
 
-        File.WriteAllText(Path.Combine(directory, "Makefile"), Makefile(platform, features.Any(f => f.Name == "networking"), features.Any(f => f.Name == "entropy"), gdbTcp is not null, gdbUsb is not null, debugSymbols, sampleControls, reachable.Contains("Dolphin.System.FirmwareImage", StringComparer.Ordinal), reachable.Contains("Dolphin.System.SystemAudioSession", StringComparer.Ordinal), reachable.Contains("Dolphin.IO.LaunchContext", StringComparer.Ordinal)));
+        File.WriteAllText(Path.Combine(directory, "Makefile"), Makefile(platform, features.Any(f => f.Name == "networking"), features.Any(f => f.Name == "entropy"), gdbTcp is not null, gdbUsb is not null, debugSymbols, sampleControls, reachable.Contains("Dolphin.System.FirmwareImage", StringComparer.Ordinal), reachable.Contains("Dolphin.System.SystemAudioSession", StringComparer.Ordinal), reachable.Contains("Dolphin.IO.LaunchContext", StringComparer.Ordinal), aramMusic));
         var report = new StringBuilder();
         report.AppendLine("DolphinDotNet AOT Native Dependencies");
         report.AppendLine("Target: " + platform);
@@ -313,7 +316,7 @@ internal static class GameCubeBundle
         throw new DirectoryNotFoundException("The DolphinDotNet repository's native sources are required to emit a self-contained build directory.");
     }
 
-    private static string Makefile(string platform, bool usesNetworking, bool usesEntropy, bool gdbTcp, bool gdbUsb, bool debugSymbols, bool sampleControls, bool firmwareHeap, bool systemAudio, bool launchContext)
+    private static string Makefile(string platform, bool usesNetworking, bool usesEntropy, bool gdbTcp, bool gdbUsb, bool debugSymbols, bool sampleControls, bool firmwareHeap, bool systemAudio, bool launchContext, bool aramMusic)
     {
         var isWiiU = platform == "wiiu";
         var overlayTelemetry = debugSymbols && platform == "gamecube";
@@ -349,6 +352,7 @@ internal static class GameCubeBundle
             (overlayTelemetry ? " -DDND_DEBUG_AUTOMATION" : "") +
             (sampleControls ? " -DDND_SAMPLE_CONTROLS" : "") + (usesNetworking ? " -DDND_TLS" : "") +
             (usesEntropy ? " -DDND_PLATFORM_ENTROPY" : "") + (systemAudio ? " -DDND_PLATFORM_AUDIO" : "") +
+            (aramMusic ? " -DDND_ARAM_MUSIC" : "") +
             (launchContext ? " -DDND_CAPTURE_LAUNCH_ARGUMENTS" : ""));
         if (!isWiiU)
         {
@@ -396,6 +400,13 @@ internal static class GameCubeBundle
             builder.AppendLine("export EXI_OVERLAY := $(CURDIR)/build/exi-overlay/libogc.a");
             builder.AppendLine("$(EXI_OVERLAY): scripts/build_exi_overlay.sh scripts/verify_exi_source.py scripts/verify_video_source.py vendor/libogc2/exi.c vendor/libogc2/video.c");
             builder.AppendLine("\t@bash scripts/build_exi_overlay.sh");
+            if (aramMusic)
+            {
+                builder.AppendLine(".PHONY: dnd-aesnd");
+                builder.AppendLine("dnd-aesnd: $(EXI_OVERLAY)");
+                builder.AppendLine("\t@python3 scripts/build_aesnd_overlay.py \"$(or $(DND_EXI_SOURCE_DIR),build/exi-upstream)\"");
+                builder.AppendLine("all: dnd-aesnd");
+            }
             if (usesNetworking) builder.AppendLine("dnd-bba: $(EXI_OVERLAY)");
             builder.AppendLine("export FAT_OVERLAY := $(CURDIR)/build/fat-overlay/libfat.a");
             builder.AppendLine("export DVM_OVERLAY := $(CURDIR)/build/fat-overlay/libdvm.a");

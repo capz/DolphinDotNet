@@ -11,7 +11,15 @@ class Program
     static async Task<int> Main()
     {
         if(!Storage.Mount(StorageDevice.SdSerialPort2))return 1;
+        if(!Dolphin.Memory.Aram.Initialize())return 20;
         Audio.Initialize();
+        using(var pcm=Dolphin.Memory.Aram.Allocate(4096))
+        {
+            await pcm.WriteAsync(new byte[4096],0,0,4096);
+            if(!AramMusic.TryPlay(pcm,AramMusicFormat.Stereo16,1024,32000))return 21;
+        }
+        if(AramMusic.Underruns!=0)return 22;
+        AramMusic.Stop();
         var hps=Sound.LoadAsync("sd:/audio/tone.hps");
         var waves=Sound.LoadAsync("sd:/audio/wave-1.aaf",AudioFormat.JAudioWaveBank,"sd:/audio/wave-1.aw");
         var re4=Sound.LoadAsync("sd:/audio/tone.sbh",AudioFormat.ResidentEvil4Stream,"sd:/audio/tone.sbb");
