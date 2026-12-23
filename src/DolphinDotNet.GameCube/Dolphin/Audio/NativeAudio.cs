@@ -14,7 +14,7 @@ internal static class NativeAudio
     internal static void AudioSystemStop(int token)=>throw Unsupported();
     internal static void AudioSystemDispose(int token)=>throw Unsupported();
     internal static int AudioInit()=>throw Unsupported();
-    internal static int AudioAramPlay(int token,int format,int frames,int rate,int volume)=>throw Unsupported();
+    internal static int AudioAramPlayLoop(int token,int format,int frames,int rate,int volume,int start,int end)=>throw Unsupported();
     internal static int AudioAramUnderruns()=>throw Unsupported();
     internal static void AudioAramStop()=>throw Unsupported();
     internal static int AudioBegin(string path)=>throw Unsupported();

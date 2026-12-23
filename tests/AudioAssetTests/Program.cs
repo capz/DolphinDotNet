@@ -55,6 +55,23 @@ try
     byte[] adx = File.ReadAllBytes(output);
     int Read(int offset) => BinaryPrimitives.ReadInt32BigEndian(adx.AsSpan(offset));
     Check(Read(24) == 1 && Read(28) == 4000 && Read(36) == 48000, "Embedded loop");
+    Check(AudioConverter.ReadAdxLoop(output, 24000) == new ResolvedAudioLoop("embedded", 3000, 36000), "Rescaled ADX loop");
+    string v4 = Path.Combine(dir, "v4.adx");
+    byte[] extended = new byte[adx.Length + 12];
+    adx.AsSpan(0, 20).CopyTo(extended);
+    extended[3] = 72;
+    extended[18] = 4;
+    adx.AsSpan(20).CopyTo(extended.AsSpan(32));
+    File.WriteAllBytes(v4, extended);
+    Check(AudioConverter.ReadAdxLoop(v4, 32000) == new ResolvedAudioLoop("embedded", 4000, 48000), "ADX v4 loop");
+    extended[39] = 0;
+    File.WriteAllBytes(v4, extended);
+    Check(AudioConverter.ReadAdxLoop(v4, 32000) == null, "Disabled ADX loop");
+    extended[39] = 1;
+    extended[40] = 1;
+    File.WriteAllBytes(v4, extended);
+    try { AudioConverter.ReadAdxLoop(v4, 32000); throw new Exception("Invalid ADX range accepted"); }
+    catch (InvalidDataException) { }
     Check(Read(12) == 64000, "MP3 gapless duration or ADX padding count");
     Check(Read(32) == 64 + 4000 / 32 * 36 && Read(40) == 64 + 48000 / 32 * 36, "ADX loop offsets");
     using (var meta = JsonDocument.Parse(File.ReadAllText(output + ".loops.json")))

@@ -10,6 +10,13 @@ Wait for the upload to finish, then call this on the application thread.
 bool playing = AramMusic.TryPlay(buffer, AramMusicFormat.Stereo16, frames, 32000, 0.5f);
 ```
 
+Use `AramMusic.TryPlayLoop(buffer, format, frames, sampleRate, start, end, volume)`
+to play an intro once and then repeat `[start, end)`. Positions count sample
+frames per channel. PCM uses the DSP current, restart and inclusive end
+addresses. Stereo DSP ADPCM restores the decoder history and cached frame
+at the marker, even inside a compressed frame or a DMA page. Neither path
+requires a second copy of the intro or a managed callback.
+
 Pass the frame count per channel, excluding padding. Rates from 8 to 48 kHz
 are accepted. One voice may run at a time. It holds the range until
 `AramMusic.Stop()` or audio shutdown. You may dispose the buffer immediately
@@ -122,8 +129,9 @@ no desktop runtime for sound; host tests inject a fake DSP backend.
 ## MP3 to ADX with named loop sidecars
 
 The host-side asset tool converts audio with FFmpeg (`ffmpeg` on PATH, including
-MP3 decoding and the `adpcm_adx` encoder). This does not add ADX playback to the
-GameCube runtime; the playback formats listed above still apply.
+MP3 decoding and the `adpcm_adx` encoder). For other offline conversions,
+`AudioConverter.ReadAdxLoop(path, outputRate)` reads and rescales the
+embedded ADX v3/v4 interval without requiring the original sidecar.
 
 Keep a UTF-8 JSON sidecar beside the source: `forest.mp3.loops.json`.
 
@@ -159,8 +167,8 @@ dnd-assets audio forest.mp3 forest.adx --loops forest.mp3.loops.json --ffmpeg /u
 - `forest.adx.loops.json` preserves every name with resolved `startSample` and
   `endSample`, plus `sampleRate`, `sampleCount` and the selected `defaultLoop`.
   Sample positions count frames, not individual interleaved channel values.
-  This is conversion metadata for future runtime support, not a current
-  `Music.PlayLoop` API. Unmodified ADX players only see the embedded loop.
+  Supply a selected pair to `Music.PlayLoop` or `AramMusic.TryPlayLoop` at
+  the matching rate. ADX players only see the embedded loop.
 - Sample indices are exact; seamless musical joins still require auditioning.
   The encoded blocks are not modified to force matching predictor history at a
   loop boundary. No crossfading or adaptive music transitions are generated.

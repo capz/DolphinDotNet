@@ -172,6 +172,7 @@ internal static class NativeStorageBindings
         ["AudioSystemDispose"]=("dnd_platform_player_dispose","i",false),
         ["AudioInit"]=("dnd_audio_init","",false),
         ["AudioAramPlay"]=("dnd_audio_aram_play","iiiii",false),
+        ["AudioAramPlayLoop"]=("dnd_audio_aram_play_loop","iiiiiii",false),
         ["AudioAramUnderruns"]=("dnd_audio_aram_underruns","",false),
         ["AudioAramStop"]=("dnd_audio_aram_stop","",false),
         ["AudioBegin"]=("dnd_audio_begin","s",false),

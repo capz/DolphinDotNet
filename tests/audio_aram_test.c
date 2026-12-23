@@ -50,12 +50,53 @@ static void *test_memalign(size_t align,size_t size){
 #define DND_ARAM_MUSIC_TEST
 #include "../source/audio_aram.c"
 
+/* Compare against one linear decode with nonzero predictor history, including
+ * partial codec frames, two-page boundaries and short loops after long intros. */
+static void check_range(unsigned start,unsigned end){
+    enum { frames=19003, bytes=(frames+27)/28*32 };
+    int token=dnd_aram_allocate(bytes);
+    assert(token);
+    unsigned char *data=memory+slots[locate(token)].offset;
+    for(unsigned i=0;i<bytes;i++)data[i]=i%8?(i*191+i/13)&255:0x73;
+    assert(dnd_audio_aram_play_loop(token,3,frames,32000,96,start,end));
+    dnd_aram_dispose(token);
+    DndAudioSource source=music.stream->source;
+    DndAudioSpan span={.samples=frames,.interleave=8,.stride=16,.channel={0,8}};
+    source.span=&span;source.samples=frames;source.data=data;source.size=bytes;
+    unsigned char linear[frames*4];
+    DndAudioDecoder decoder;
+    dnd_audio_decoder_init(&decoder,&source,false);
+    assert(dnd_audio_decode(&decoder,linear,frames)==frames);
+    for(unsigned at=0;at<end+3*(end-start)+1152;){
+        unsigned count=at?PCM_BLOCK:2*PCM_BLOCK;
+        if(at)callback(&voice,VOICE_STATE_STREAM);
+        for(unsigned i=0;i<count;i+=4,at++){
+            unsigned frame=at<end?at:start+(at-end)%(end-start);
+            assert(!memcmp(music.stream->pcm+i,linear+4*frame,4));
+        }
+    }
+    assert(!dnd_audio_aram_underruns());
+    dnd_audio_aram_stop();
+    assert(!dnd_aram_stat(1));
+}
+
 int main(void){
     assert(dnd_aram_initialize(1024*1024));
     int token=dnd_aram_allocate(8192);
     assert(token && !dnd_audio_aram_play(token,2,2049,32000,96));
     assert(!dnd_audio_aram_play(token,3,7169,32000,96));
     assert(!dnd_audio_aram_play(token,4,1024,32000,96));
+    assert(!dnd_audio_aram_play_loop(token,2,2048,32000,96,-1,50));
+    assert(!dnd_audio_aram_play_loop(token,2,2048,32000,96,10,10));
+    assert(!dnd_audio_aram_play_loop(token,2,2048,32000,96,100,99));
+    assert(!dnd_audio_aram_play_loop(token,2,2048,32000,96,10,2049));
+    for(unsigned ch=1;ch<=2;ch++){
+        assert(dnd_audio_aram_play_loop(token,ch,2048,32000,96,145,1547));
+        assert(!callback && !music.stream && (voice.flags&DND_RESIDENT));
+        assert(voice.buf_curr*2==music.address && voice.buf_start==voice.buf_curr+ch*145);
+        assert(voice.buf_end+1==voice.buf_curr+ch*1547);
+        dnd_audio_aram_stop();
+    }
     unavailable=true;
     assert(!dnd_audio_aram_play(token,1,4096,32000,96));
     unavailable=false;
@@ -96,5 +137,15 @@ int main(void){
         dnd_audio_aram_stop();
         assert(!dnd_aram_stat(1));
     }
+    check_range(1,2);
+    check_range(17,3251);
+    check_range(3583,3585);
+    check_range(3577,7167);
+    check_range(3584,7168);
+    check_range(3591,7169);
+    check_range(14000,14001);
+    check_range(15005,19003);
+    check_range(4027,18555);
+    check_range(0,9197);
     puts("ARAM music address, ownership, failure cleanup, streaming and loop boundaries passed.");
 }
