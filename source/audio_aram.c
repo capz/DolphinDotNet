@@ -152,17 +152,31 @@ static bool start_voice(void) {
     return true;
 }
 
+void dnd_audio_aram_start_pcm8(void *voice, unsigned address, unsigned length, bool loop) {
+    AESNDPB *pb=voice;
+    u32 level;
+    _CPU_ISR_Disable(level);
+    pb->buf_curr=address;
+    pb->buf_start=loop?address:address+length;
+    pb->buf_end=address+length-1+(loop?0:32);
+    pb->flags=(pb->flags&~VOICE_STOPPED)|VOICE_RUNNING|DND_RESIDENT|(loop?VOICE_LOOP:VOICE_ONCE);
+    _CPU_ISR_Restore(level);
+}
+
+void dnd_audio_aram_free_voice(void *voice) {
+    AESNDPB *pb=voice;
+    /* A DSP command in flight can write its flags back. Drain it before
+     * freeing the voice or returning its ARAM range to the allocator. */
+    u32 level;
+    _CPU_ISR_Disable(level);
+    while(__aesnddspinit && __aesndcurrvoice==pb->voiceno)
+        _CPU_ISR_Flash(level);
+    AESND_FreeVoice(pb);
+    _CPU_ISR_Restore(level);
+}
+
 void dnd_audio_aram_stop(void) {
-    if(music.voice){
-        /* Drain an already submitted DSP command before the allocator can
-         * reuse its range. A command in flight can write its flags back. */
-        u32 level;
-        _CPU_ISR_Disable(level);
-        while(__aesnddspinit && __aesndcurrvoice==music.voice->voiceno)
-            _CPU_ISR_Flash(level);
-        AESND_FreeVoice(music.voice);
-        _CPU_ISR_Restore(level);
-    }
+    if(music.voice)dnd_audio_aram_free_voice(music.voice);
     if(music.stream){
         while(music.stream->pending){}
         free(music.stream);
@@ -180,13 +194,18 @@ int dnd_audio_aram_play(int token,int format,int frames,int rate,int volume) {
 }
 
 int dnd_audio_aram_play_loop(int token,int format,int frames,int rate,int volume,int start,int end) {
-    if(music.token || format<1 || format>STEREO_DSP || frames<1 || frames>16*1024*1024 ||
+    return dnd_audio_aram_play_at(token,0,format,frames,rate,volume,start,end);
+}
+
+int dnd_audio_aram_play_at(int token,int offset,int format,int frames,int rate,int volume,int start,int end) {
+    if(music.token || offset<0 || (offset&31) || offset>=16*1024*1024 ||
+       format<1 || format>STEREO_DSP || frames<1 || frames>16*1024*1024 ||
        start<0 || start>=end || end>frames ||
        rate<8000 || rate>48000 || volume<0 || volume>256)return 0;
     unsigned bytes=format==STEREO_DSP?(((frames+13)/14*16+31)&~31):frames*format*2;
-    unsigned address=dnd_aram_hold_audio(token,bytes);
+    unsigned address=dnd_aram_hold_audio(token,offset+bytes);
     if(!address)return 0;
-    music.token=token;music.address=address;
+    music.token=token;music.address=address+offset;
     music.bytes=format==STEREO_DSP?((end+27u)/28)*32:bytes;
     music.rate=rate;music.channels=format==1?1:2;music.volume=volume;
     music.loop_start=start;music.loop_end=end;
@@ -194,7 +213,7 @@ int dnd_audio_aram_play_loop(int token,int format,int frames,int rate,int volume
         music.stream=memalign(32,sizeof(MusicStream));
         if(!music.stream)goto fail;
         memset(music.stream,0,sizeof(MusicStream));
-        int ticket=dnd_aram_request_memory(token,0,music.stream->data[0],page_size(0),0,0);
+        int ticket=dnd_aram_request_memory(token,offset,music.stream->data[0],page_size(0),0,0);
         if(ticket<=0)goto fail;
         int result;
         do{result=dnd_aram_request_poll(ticket);}while(!result);

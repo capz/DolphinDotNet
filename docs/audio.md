@@ -45,7 +45,15 @@ The renderer caps control work per buffer and fails closed on broken links.
 See `tests/generate_audio_fixtures.py` for a small DNB1 writer and
 `tests/audio_formats_test.c` for frame-exact native playback checks.
 
-## Resident GameCube music
+## Resident GameCube audio
+
+For short sound effects, call `AramSound.TryCreatePcm8(samples, sampleRate)`
+on the application thread after ARAM initialization. The unsigned mono PCM
+and 32 bytes of silence live in one ARAM allocation. Release the input array
+after upload. The result is a normal disposable `Sound`, or null if no slot
+or ARAM range is available. Each `Play()` runs independently of music and
+other effects. One-shots end on silence and `Play(true)` repeats only the
+samples. No sample payload remains in native main memory.
 
 Initialize `Dolphin.Memory.Aram` before audio, keeping the default reservation
 or at least 73,728 bytes for AESND. Upload one loop with `AramBuffer.WriteAsync`.
@@ -61,6 +69,11 @@ frames per channel. PCM uses the DSP current, restart and inclusive end
 addresses. Stereo DSP ADPCM restores the decoder history and cached frame
 at the marker, even inside a compressed frame or a DMA page. Neither path
 requires a second copy of the intro or a managed callback.
+
+To pack several tracks into one buffer, align each start to 32 bytes and
+use `AramMusic.TryPlayLoopAt(buffer, byteOffset, format, frames, sampleRate,
+start, end, volume)`. Stop the previous voice before switching. Keep the
+buffer alive if you intend to start another track from the same allocation.
 
 Pass the frame count per channel, excluding padding. Rates from 8 to 48 kHz
 are accepted. One voice may run at a time. It holds the range until

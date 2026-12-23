@@ -103,9 +103,10 @@ internal static class GameCubeBundle
             x.Name is "networking" or "storage" or "graphics" or "input" or "aram" or "audio"))
             throw new NotSupportedException("Wii U target requires wut-native adapters for I/O, graphics and input. GameCube libogc2 code cannot be linked into an RPX.");
 
-        bool aramMusic = reachable.Contains("Dolphin.Audio.AramMusic", StringComparer.Ordinal);
+        bool aramMusic = reachable.Contains("Dolphin.Audio.AramMusic", StringComparer.Ordinal) ||
+                         reachable.Contains("Dolphin.Audio.AramSound", StringComparer.Ordinal);
         if (platform != "gamecube" && aramMusic)
-            throw new NotSupportedException("ARAM music requires GameCube.");
+            throw new NotSupportedException("Resident ARAM audio requires GameCube.");
         if (platform != "gamecube" && reachable.Contains("Dolphin.IO.LaunchContext", StringComparer.Ordinal))
             throw new NotSupportedException("Dolphin.IO.LaunchContext currently supports GameCube incoming launcher arguments only.");
         if (platform != "gamecube" && reachable.Any(t => t is "Dolphin.IO.DolLauncher" or "Dolphin.IO.NativeDol" or "Dolphin.IO.PreparedDol"))

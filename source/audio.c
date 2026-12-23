@@ -1,4 +1,7 @@
 #include "dnd_audio.h"
+#ifdef DND_ARAM_MUSIC
+#include "dnd_aram.h"
+#endif
 #include "dnd_audio_codec.h"
 #include "dnd_storage.h"
 #include <limits.h>
@@ -27,6 +30,10 @@ typedef struct {
   int token, file, ready;
   unsigned length, position, format, rate;
   uint8_t *pcm;
+#ifdef DND_ARAM_MUSIC
+  int aram_token;
+  unsigned aram_address;
+#endif
   int encoded, auxiliary_file, input_index, parsed;
   unsigned input_size[2], input_position[2], requested_format, entry, budget;
   uint8_t *input[2];
@@ -354,6 +361,23 @@ static int audio_encoded_step(Clip *c) {
   c->ready = 1;
   return 1;
 }
+#ifdef DND_ARAM_MUSIC
+int dnd_audio_aram_create_pcm8(int token, int length, int rate) {
+  if (length <= 0 || length > MAX_PCM_BYTES - 32 || rate < 8000 ||
+      rate > 48000 || next_clip == INT_MAX || !dnd_audio_init())
+    return 0;
+  for (int i = 0; i < CLIPS; i++) {
+    if (clips[i].token) continue;
+    unsigned address = dnd_aram_hold_audio(token, (unsigned)length + 32);
+    if (!address) return 0;
+    clips[i] = (Clip){.token = next_clip++, .ready = 1, .length = (unsigned)length,
+                      .format = 4, .rate = (unsigned)rate, .aram_token = token,
+                      .aram_address = address};
+    return clips[i].token;
+  }
+  return 0;
+}
+#endif
 int dnd_audio_create_pcm8(DndArray *samples, int rate) {
   if (!samples || samples->elements_are_references ||
       samples->element_size != 1 || rate < 8000 || rate > 48000 ||
@@ -428,6 +452,9 @@ int dnd_audio_stat(int token, int kind) {
     return (int)(c->input_size[0] + sizeof(*c->bank) + sizeof(DndAudioDecoder) +
                  (c->bank->pcm ? 0 : sizeof(DndAudioSpan) +
                       c->bank->ns * sizeof(*c->bank->history)));
+#ifdef DND_ARAM_MUSIC
+  if (kind == 8 && c->aram_token) return 0;
+#endif
   return kind == 0   ? c->ready
          : kind == 1 ? (int)c->length
          : kind == 2 ? (int)c->rate
@@ -476,6 +503,9 @@ int dnd_audio_dispose(int token) {
     c->players = next;
   }
   sb_free(c->bank);
+#ifdef DND_ARAM_MUSIC
+  if (c->aram_token) dnd_aram_release(c->aram_token);
+#endif
   free(c->pcm);
   audio_menu_free(c->menu);
   memset(c, 0, sizeof(*c));
@@ -498,12 +528,19 @@ static int play_clip(Clip *c, int loop, unsigned start, unsigned end,
   }
   if (slot < 0)
     return 0;
-  int started =
-      c->encoded
-          ? dnd_audio_backend_play_encoded((unsigned)slot, player ? &player->output : &c->source,
-                                           loop != 0, start, end, volume, pitch)
-          : dnd_audio_backend_play((unsigned)slot, c->pcm, c->length, c->format,
-                                   c->rate, loop != 0, volume, pitch);
+  int started;
+#ifdef DND_ARAM_MUSIC
+  if (c->aram_token)
+    started = dnd_audio_backend_play_aram((unsigned)slot, c->aram_address,
+                                          c->length, c->rate, loop != 0, volume, pitch);
+  else
+#endif
+  if (c->encoded)
+    started = dnd_audio_backend_play_encoded((unsigned)slot, player ? &player->output : &c->source,
+                                              loop != 0, start, end, volume, pitch);
+  else
+    started = dnd_audio_backend_play((unsigned)slot, c->pcm, c->length, c->format,
+                                     c->rate, loop != 0, volume, pitch);
   if (!started)
     return 0;
   int voice = next_voice++;

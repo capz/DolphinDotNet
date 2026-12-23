@@ -20,8 +20,15 @@ public static class AramMusic
     /// All positions count sample frames per channel. The end is exclusive.</summary>
     public static bool TryPlayLoop(AramBuffer buffer, AramMusicFormat format, int frames, int sampleRate,
         int loopStartSample, int loopEndSample, float volume = 1f)
+        => TryPlayLoopAt(buffer, 0, format, frames, sampleRate, loopStartSample, loopEndSample, volume);
+
+    /// <summary>Start a track from a 32-byte-aligned offset in a shared ARAM
+    /// allocation. All sample positions are relative to the selected track.</summary>
+    public static bool TryPlayLoopAt(AramBuffer buffer, int byteOffset, AramMusicFormat format, int frames,
+        int sampleRate, int loopStartSample, int loopEndSample, float volume = 1f)
     {
         if (buffer == null) throw new ArgumentNullException("buffer");
+        if (byteOffset < 0 || (byteOffset & 31) != 0) throw new ArgumentOutOfRangeException("byteOffset");
         if (format < AramMusicFormat.Mono16 || format > AramMusicFormat.StereoDspAdpcm)
             throw new ArgumentOutOfRangeException("format");
         if (frames <= 0) throw new ArgumentOutOfRangeException("frames");
@@ -29,7 +36,7 @@ public static class AramMusic
         if (loopEndSample <= loopStartSample || loopEndSample > frames) throw new ArgumentOutOfRangeException("loopEndSample");
         if (sampleRate < 8000 || sampleRate > 48000) throw new ArgumentOutOfRangeException("sampleRate");
         if (!(volume >= 0 && volume <= 1)) throw new ArgumentOutOfRangeException("volume");
-        return NativeAudio.AudioAramPlayLoop(buffer.NativeTransferToken, (int)format, frames, sampleRate,
+        return NativeAudio.AudioAramPlayAt(buffer.NativeTransferToken, byteOffset, (int)format, frames, sampleRate,
             (int)(volume * 256f + 0.5f), loopStartSample, loopEndSample) != 0;
     }
 

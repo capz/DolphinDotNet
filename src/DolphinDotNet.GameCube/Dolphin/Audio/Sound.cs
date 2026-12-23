@@ -10,7 +10,7 @@ public sealed class Sound : IDisposable
     private readonly int token;
     private bool disposed;
     private float volume=1f,pitch=1f;
-    private Sound(int token){this.token=token;}
+    internal Sound(int token){this.token=token;}
     internal int BankToken { get { Check(); return token; } }
     internal static Task<Sound> LoadBankAsync(string path,CancellationToken cancel,int budget)
     {

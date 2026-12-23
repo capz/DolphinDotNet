@@ -184,7 +184,7 @@ def main(area):
             run("python3","tests/generate_audio_fixtures.py",tmp)
             binary=Path(tmp)/"audio_aram"
             run("cc","-D_DARWIN_C_SOURCE","-std=c11","-O1","-Wall","-Wextra","-Werror","-Iinclude",
-                "-ffunction-sections","-fdata-sections","tests/audio_aram_test.c","source/audio.c",
+                "-DDND_ARAM_MUSIC","-ffunction-sections","-fdata-sections","tests/audio_aram_test.c","source/audio.c",
                 "-Wl,--gc-sections" if __import__("sys").platform!="darwin" else "-Wl,-dead_strip","-lm","-o",binary)
             run(binary)
             for source in ("audio_native_test","audio_formats_test"):

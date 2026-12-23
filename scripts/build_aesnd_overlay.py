@@ -36,7 +36,13 @@ write_changed(build / "aesnddspmixer.h",
 source = verified((upstream / "libaesnd/aesndlib.c").read_bytes(),
                   "5cf6e2d42c9d9bc5e6ea6fcc4eb9f0492266d94c7046943e606f9be191512d69").decode()
 entry = "static __inline__ void __aesndhandlerequest(AESNDPB *pb)\n{"
-source = source.replace(entry, entry + "\n\tif (pb->flags & DND_RESIDENT) return;", 1)
+source = source.replace(entry, entry + """
+    if (pb->flags & DND_RESIDENT) {
+        /* A one-shot wraps onto its own silent tail, never its first sample. */
+        if ((pb->flags & VOICE_ONCE) && pb->buf_curr >= pb->buf_start)
+            pb->flags |= VOICE_STOPPED;
+        return;
+    }""", 1)
 license_text = (upstream / "libogc2_license.txt").read_text()
 write_changed(build / "dnd-aesnd.inc", "/* Altered by DolphinDotNet for resident voices.\n" +
               license_text + "\n*/\n" + source)

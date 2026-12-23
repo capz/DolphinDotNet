@@ -53,13 +53,35 @@ void dnd_audio_backend_stop(unsigned slot) {
     return;
   BackendVoice *v = &slots[slot];
   if (v->pb) {
+#ifdef DND_ARAM_MUSIC
+    dnd_audio_aram_free_voice(v->pb);
+#else
     AESND_SetVoiceStop(v->pb, true);
     AESND_RegisterVoiceCallback(v->pb, NULL);
     AESND_FreeVoice(v->pb);
+#endif
   }
   free(v->decoded);
   memset(v, 0, sizeof(*v));
 }
+#ifdef DND_ARAM_MUSIC
+int dnd_audio_backend_play_aram(unsigned slot, unsigned address, unsigned length,
+                                unsigned rate, bool loop, float volume, float pitch) {
+  if (slot >= 32 || !ready || !address || !length || slots[slot].pb) return 0;
+  AESNDPB *pb = AESND_AllocateVoice(voice_callback);
+  if (!pb) return 0;
+  BackendVoice *v = &slots[slot];
+  v->pb = pb;
+  v->rate = rate;
+  AESND_SetVoiceUserData(pb, v);
+  AESND_SetVoiceFormat(pb, VOICE_MONO8_UNSIGNED);
+  AESND_SetVoiceFrequency(pb, (unsigned)(rate * pitch));
+  unsigned level = (unsigned)(volume * 256.0f + 0.5f);
+  AESND_SetVoiceVolume(pb, level, level);
+  dnd_audio_aram_start_pcm8(pb, address, length, loop);
+  return 1;
+}
+#endif
 int dnd_audio_backend_play(unsigned slot, const void *data, unsigned size,
                            unsigned format, unsigned rate, bool loop,
                            float volume, float pitch) {

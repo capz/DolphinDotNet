@@ -4,12 +4,20 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-/* Clips are kept in native RAM, never in movable managed arrays. Loading may
+/* Clips are kept in native RAM or ARAM, never in movable managed arrays. Loading may
  * run on the background executor; playback requires the application executor.
  */
 int dnd_audio_init(void);
+int dnd_audio_aram_create_pcm8(int token, int length, int rate);
+#ifdef DND_ARAM_MUSIC
+int dnd_audio_backend_play_aram(unsigned slot, unsigned address, unsigned length,
+                                unsigned rate, bool loop, float volume, float pitch);
+void dnd_audio_aram_start_pcm8(void *voice, unsigned address, unsigned length, bool loop);
+void dnd_audio_aram_free_voice(void *voice);
+#endif
 int dnd_audio_aram_play(int token,int format,int frames,int rate,int volume);
 int dnd_audio_aram_play_loop(int token,int format,int frames,int rate,int volume,int start,int end);
+int dnd_audio_aram_play_at(int token,int offset,int format,int frames,int rate,int volume,int start,int end);
 int dnd_audio_aram_underruns(void);
 void dnd_audio_aram_stop(void);
 int dnd_audio_begin(DndString *path);
