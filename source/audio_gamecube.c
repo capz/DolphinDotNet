@@ -6,13 +6,17 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* Only streaming voices need a decoder. Keep the DMA buffer first so the
+ * one aligned allocation serves both AESND and the CPU decoder. */
+typedef struct {
+  uint8_t decoded[1152];
+  DndAudioDecoder decoder;
+  unsigned channels, draining;
+} EncodedVoice;
 typedef struct {
   AESNDPB *pb;
   volatile int stopped;
-  unsigned rate;
-  DndAudioDecoder decoder;
-  uint8_t *decoded;
-  unsigned channels, draining;
+  EncodedVoice *stream;
 } BackendVoice;
 static BackendVoice slots[32];
 static int ready;
@@ -24,21 +28,22 @@ static void voice_callback(AESNDPB *pb, u32 state) {
     return;
   if (state == VOICE_STATE_STOPPED)
     v->stopped = 1;
-  if (state == VOICE_STATE_STREAM && v->decoded) {
+  EncodedVoice *stream = v->stream;
+  if (state == VOICE_STATE_STREAM && stream) {
     unsigned frames =
-        dnd_audio_decode(&v->decoder, v->decoded, 576 / v->channels);
+        dnd_audio_decode(&stream->decoder, stream->decoded, 576 / stream->channels);
     if (!frames) {
       /* Let AESND's two input buffers drain before ending the voice. */
-      if (++v->draining > 2) {
+      if (++stream->draining > 2) {
         AESND_SetVoiceStop(pb, true);
         v->stopped = 1;
         return;
       }
-      memset(v->decoded, 0, 1152);
+      memset(stream->decoded, 0, 1152);
     }
-    unsigned bytes = frames ? frames * v->channels * 2 : 1152;
-    DCFlushRange(v->decoded, (bytes + 31u) & ~31u);
-    AESND_SetVoiceBuffer(pb, v->decoded, bytes);
+    unsigned bytes = frames ? frames * stream->channels * 2 : 1152;
+    DCFlushRange(stream->decoded, (bytes + 31u) & ~31u);
+    AESND_SetVoiceBuffer(pb, stream->decoded, bytes);
   }
 }
 void dnd_audio_backend_init(void) {
@@ -53,13 +58,34 @@ void dnd_audio_backend_stop(unsigned slot) {
     return;
   BackendVoice *v = &slots[slot];
   if (v->pb) {
+#ifdef DND_ARAM_MUSIC
+    dnd_audio_aram_free_voice(v->pb);
+#else
     AESND_SetVoiceStop(v->pb, true);
     AESND_RegisterVoiceCallback(v->pb, NULL);
     AESND_FreeVoice(v->pb);
+#endif
   }
-  free(v->decoded);
+  free(v->stream);
   memset(v, 0, sizeof(*v));
 }
+#ifdef DND_ARAM_MUSIC
+int dnd_audio_backend_play_aram(unsigned slot, unsigned address, unsigned length,
+                                unsigned rate, bool loop, float volume, float pitch) {
+  if (slot >= 32 || !ready || !address || !length || slots[slot].pb) return 0;
+  AESNDPB *pb = AESND_AllocateVoice(voice_callback);
+  if (!pb) return 0;
+  BackendVoice *v = &slots[slot];
+  v->pb = pb;
+  AESND_SetVoiceUserData(pb, v);
+  AESND_SetVoiceFormat(pb, VOICE_MONO8_UNSIGNED);
+  AESND_SetVoiceFrequency(pb, (unsigned)(rate * pitch));
+  unsigned level = (unsigned)(volume * 256.0f + 0.5f);
+  AESND_SetVoiceVolume(pb, level, level);
+  dnd_audio_aram_start_pcm8(pb, address, length, loop);
+  return 1;
+}
+#endif
 int dnd_audio_backend_play(unsigned slot, const void *data, unsigned size,
                            unsigned format, unsigned rate, bool loop,
                            float volume, float pitch) {
@@ -71,7 +97,6 @@ int dnd_audio_backend_play(unsigned slot, const void *data, unsigned size,
   BackendVoice *v = &slots[slot];
   v->pb = pb;
   v->stopped = 0;
-  v->rate = rate;
   AESND_SetVoiceUserData(pb, v);
   DCFlushRange((void *)data, (size + 31u) & ~31u);
   AESND_PlayVoice(pb, format, data, size, (unsigned)(rate * pitch), 0, loop);
@@ -86,23 +111,23 @@ int dnd_audio_backend_play_encoded(unsigned slot, const DndAudioSource *source,
   if (slot >= 32 || !ready || !source || slots[slot].pb ||
       (loop && (loop_start >= loop_end || loop_end > source->samples)))
     return 0;
-  uint8_t *decoded = memalign(32, 1152);
-  if (!decoded)
+  EncodedVoice *stream = memalign(32, sizeof(*stream));
+  if (!stream)
     return 0;
   AESNDPB *pb = AESND_AllocateVoice(voice_callback);
   if (!pb) {
-    free(decoded);
+    free(stream);
     return 0;
   }
   BackendVoice *v = &slots[slot];
   v->pb = pb;
-  v->decoded = decoded;
-  v->rate = source->rate;
-  v->channels = source->channels;
-  dnd_audio_decoder_init(&v->decoder, source, loop);
-  v->decoder.loop_start = loop_start;
-  v->decoder.loop_end = loop_end;
-  unsigned frames = dnd_audio_decode(&v->decoder, decoded, 576 / v->channels);
+  v->stream = stream;
+  stream->draining = 0;
+  stream->channels = source->channels;
+  dnd_audio_decoder_init(&stream->decoder, source, loop);
+  stream->decoder.loop_start = loop_start;
+  stream->decoder.loop_end = loop_end;
+  unsigned frames = dnd_audio_decode(&stream->decoder, stream->decoded, 576 / stream->channels);
   if (!frames) {
     dnd_audio_backend_stop(slot);
     return 0;
@@ -112,8 +137,8 @@ int dnd_audio_backend_play_encoded(unsigned slot, const DndAudioSource *source,
                        source->channels == 2 ? VOICE_STEREO16 : VOICE_MONO16);
   AESND_SetVoiceFrequency(pb, (unsigned)(source->rate * pitch));
   unsigned bytes = frames * source->channels * 2;
-  DCFlushRange(decoded, (bytes + 31u) & ~31u);
-  AESND_SetVoiceBuffer(pb, decoded, bytes);
+  DCFlushRange(stream->decoded, (bytes + 31u) & ~31u);
+  AESND_SetVoiceBuffer(pb, stream->decoded, bytes);
   unsigned level = (unsigned)(volume * 256.f + .5f);
   AESND_SetVoiceVolume(pb, level, level);
   AESND_SetVoiceStream(pb, true);

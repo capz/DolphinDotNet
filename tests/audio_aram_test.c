@@ -14,7 +14,7 @@ typedef uint32_t u32;
 typedef struct { int unused; } ARQRequest;
 typedef struct { unsigned buf_curr,buf_start,buf_end,flags,voiceno; } AESNDPB;
 enum { VOICE_STATE_STREAM=2, VOICE_MONO16=2, VOICE_STEREO16=3, VOICE_STOPPED=4,
-       VOICE_RUNNING=8, VOICE_LOOP=16, __aesnddspinit=0, __aesndcurrvoice=32 };
+       VOICE_RUNNING=8, VOICE_LOOP=16, VOICE_ONCE=32, __aesnddspinit=0, __aesndcurrvoice=32 };
 #define _CPU_ISR_Disable(level) ((level)=0)
 #define _CPU_ISR_Restore(level) ((void)(level))
 #define _CPU_ISR_Flash(level) ((void)(level))
@@ -46,9 +46,47 @@ static void *test_memalign(size_t align,size_t size){
     return posix_memalign(&result,align,size)==0?result:NULL;
 }
 #define memalign test_memalign
-#define DND_ARAM_MUSIC
 #define DND_ARAM_MUSIC_TEST
 #include "../source/audio_aram.c"
+
+static AESNDPB effect;
+void dnd_fs_close(int token){(void)token;abort();}
+int dnd_audio_backend_play(unsigned slot,const void *data,unsigned bytes,unsigned format,
+                           unsigned rate,bool loop,float volume,float pitch){
+    (void)slot;(void)data;(void)bytes;(void)format;(void)rate;(void)loop;(void)volume;(void)pitch;abort();
+}
+int dnd_audio_backend_play_encoded(unsigned slot,const DndAudioSource *source,bool loop,unsigned start,
+                                   unsigned end,float volume,float pitch){
+    (void)slot;(void)source;(void)loop;(void)start;(void)end;(void)volume;(void)pitch;abort();
+}
+int dnd_audio_backend_play_aram(unsigned slot,unsigned address,unsigned length,unsigned rate,
+                               bool loop,float volume,float pitch){
+    assert(!slot && !effect.flags && length==512 && rate==16000 && volume==0.125f && pitch==1);
+    dnd_audio_aram_start_pcm8(&effect,address,length,loop);
+    return 1;
+}
+int dnd_audio_backend_playing(unsigned slot){assert(!slot);return !!effect.flags;}
+void dnd_audio_backend_stop(unsigned slot){assert(!slot);effect.flags=0;}
+
+static void check_effect(void){
+    int data=dnd_aram_allocate(544);
+    unsigned base=slots[locate(data)].offset;
+    assert(!dnd_audio_aram_create_pcm8(data,513,16000));
+    int clip=dnd_audio_aram_create_pcm8(data,512,16000);
+    assert(clip && dnd_audio_stat(clip,8)==0 && dnd_audio_stat(clip,4)==512);
+    dnd_aram_dispose(data);
+    for(unsigned i=0;i<1024;i++){
+        int channel=dnd_audio_play(clip,0,0.125f,1);
+        assert(channel && (effect.flags&VOICE_ONCE) && (effect.flags&DND_RESIDENT));
+        assert(effect.buf_curr==base && effect.buf_start==base+512 && effect.buf_end==base+543);
+        assert(music.voice && voice.buf_curr*2==music.address);
+        dnd_audio_voice_stop(channel);
+    }
+    assert(dnd_audio_play(clip,1,0.125f,1) && (effect.flags&VOICE_LOOP));
+    assert(effect.buf_start==base && effect.buf_end==base+511);
+    dnd_audio_dispose(clip);
+    assert(!effect.flags && dnd_aram_stat(1)==8192);
+}
 
 /* Compare against one linear decode with nonzero predictor history, including
  * partial codec frames, two-page boundaries and short loops after long intros. */
@@ -83,6 +121,13 @@ static void check_range(unsigned start,unsigned end){
 int main(void){
     assert(dnd_aram_initialize(1024*1024));
     int token=dnd_aram_allocate(8192);
+    assert(!dnd_audio_aram_play_at(token,-32,1,1024,32000,96,0,1024));
+    assert(!dnd_audio_aram_play_at(token,17,1,1024,32000,96,0,1024));
+    assert(!dnd_audio_aram_play_at(token,4096,2,1025,32000,96,0,1025));
+    assert(dnd_audio_aram_play_at(token,4096,2,1024,32000,96,9,1024));
+    assert(music.address==slots[locate(token)].offset+4096 && voice.buf_start==music.address/2+18);
+    check_effect();
+    dnd_audio_aram_stop();
     assert(token && !dnd_audio_aram_play(token,2,2049,32000,96));
     assert(!dnd_audio_aram_play(token,3,7169,32000,96));
     assert(!dnd_audio_aram_play(token,4,1024,32000,96));

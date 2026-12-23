@@ -113,6 +113,11 @@ int main(void) {
   assert(voices[0].stopped && !dnd_audio_backend_playing(0));
   dnd_audio_backend_stop(0);
   assert(freed == 1);
+  /* A failed first decode must release the allocation and the AESND slot. */
+  DndAudioSource empty = s;
+  empty.samples = 0;
+  assert(!dnd_audio_backend_play_encoded(0, &empty, false, 0, 0, 1, 1));
+  assert(created == freed && !dnd_audio_backend_playing(0));
   assert(dnd_audio_backend_play_encoded(0, &s, true, 3, 35, 1, 1.5f));
   assert(dnd_audio_backend_play_encoded(1, &s, true, 17, 500, 1, 1));
   p = voices[0].buffer;

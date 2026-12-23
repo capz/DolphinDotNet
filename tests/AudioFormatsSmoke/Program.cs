@@ -18,6 +18,12 @@ class Program
             await pcm.WriteAsync(new byte[4096],0,0,4096);
             if(!AramMusic.TryPlay(pcm,AramMusicFormat.Stereo16,1024,32000))return 21;
             AramMusic.Stop();
+            if(!AramMusic.TryPlayLoopAt(pcm,2048,AramMusicFormat.Stereo16,512,32000,7,512))return 24;
+            using(var clip=AramSound.TryCreatePcm8(new byte[512],16000)){
+                if(clip==null||clip.NativeBytes!=0||clip.LengthBytes!=512)return 25;
+                using(var effect=clip.Play()){}
+            }
+            AramMusic.Stop();
             if(!AramMusic.TryPlayLoop(pcm,AramMusicFormat.Stereo16,1024,32000,137,961))return 23;
         }
         if(AramMusic.Underruns!=0)return 22;

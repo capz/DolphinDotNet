@@ -15,6 +15,7 @@ internal static class NativeAudio
     internal static void AudioSystemDispose(int token)=>throw Unsupported();
     internal static int AudioInit()=>throw Unsupported();
     internal static int AudioAramPlayLoop(int token,int format,int frames,int rate,int volume,int start,int end)=>throw Unsupported();
+    internal static int AudioAramPlayAt(int token,int offset,int format,int frames,int rate,int volume,int start,int end)=>throw Unsupported();
     internal static int AudioAramUnderruns()=>throw Unsupported();
     internal static void AudioAramStop()=>throw Unsupported();
     internal static int AudioBegin(string path)=>throw Unsupported();
@@ -22,6 +23,7 @@ internal static class NativeAudio
     internal static int AudioBeginMenu(byte[] recipe,int budget)=>throw Unsupported();
     internal static int AudioBeginSource(string path,string? dataPath,int format,int entryIndex,int nativeBudgetBytes)=>throw Unsupported();
     internal static int AudioCreatePcm8(byte[] data,int sampleRate)=>throw Unsupported();
+    internal static int AudioAramCreatePcm8(int token,int length,int sampleRate)=>throw Unsupported();
     internal static int AudioStep(int clip)=>throw Unsupported();
     internal static int AudioStat(int clip,int kind)=>throw Unsupported();
     internal static int AudioDispose(int clip)=>throw Unsupported();
