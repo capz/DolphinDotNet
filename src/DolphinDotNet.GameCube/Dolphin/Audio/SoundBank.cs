@@ -88,6 +88,20 @@ public sealed class ArrangementPlayer : IDisposable
     }
     public bool GetBool(string name) => Command(6, name) != 0;
     public float GetNumber(string name) => Dolphin.Numerics.BitConverter.Int32BitsToSingle(Command(7, name));
+    /// <summary>DNB2 control IDs survive renames of variables and options.</summary>
+    public void SetBoolById(string id, bool value) => Command(17, id, value ? 1 : 0);
+    public void SetIntegerById(string id, int value)
+    {
+        if (value < -16777215 || value > 16777215 || Command(18, id, value) == 0)
+            throw new ArgumentOutOfRangeException(nameof(value));
+    }
+    public void SetFloatById(string id, float value)
+    {
+        if (Command(19, id, value) == 0) throw new ArgumentOutOfRangeException(nameof(value));
+    }
+    public void SetEnumById(string id, string optionId) => Command(21, optionId, Command(20, id));
+    /// <summary>0 for success, 1 for invalid routing, 2 for a decoder failure.</summary>
+    public int PlaybackError => Command(22);
     public void ResetVariables() => Command(3);
 
     public void SetLoopCount(string loop, int count)

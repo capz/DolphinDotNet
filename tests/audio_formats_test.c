@@ -411,6 +411,25 @@ static void check_bank(const char *root) {
     assert(clip && complete(clip) < 0);
     assert(!dnd_audio_dispose(clip));
   }
+  input(root, "adaptive.dndsound", NULL);
+  clip = start(14, 0, 8192);
+  assert(clip && complete(clip) == 1);
+  DndString *score = bank_key("score"), *mode = bank_key("mode"),
+            *high = bank_key("high");
+  int player = dnd_audio_bank_open(clip, score, 3);
+  assert(player > 0 && dnd_audio_bank_command(clip, player, 1, NULL, 0) > 0);
+  assert(dnd_audio_decode(decoder, buf, 57) == 57 && sample(buf, 56) == 6);
+  assert(dnd_audio_bank_command(clip, player, 18, mode, 1) == -1);
+  assert(dnd_audio_bank_command(clip, player, 20, mode, 0) == 0);
+  assert(dnd_audio_bank_command(clip, player, 21, bell, 0) == -1);
+  assert(dnd_audio_bank_command(clip, player, 21, high, 0) == 1);
+  assert(dnd_audio_decode(decoder, buf, 1) == 1 && sample(buf, 0) == 57);
+  assert(dnd_audio_bank_command(clip, player, 3, NULL, 0) == 1);
+  assert(dnd_audio_decode(decoder, buf, 1) == 1 && sample(buf, 0) == 8);
+  assert(!dnd_audio_dispose(clip));
+  free(mode);
+  free(high);
+  free(score);
   free(bell);
   free(ride);
   free(zone);

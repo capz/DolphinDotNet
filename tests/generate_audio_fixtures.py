@@ -141,3 +141,21 @@ def sound_bank(payload,codec,frames,channels,rate):
  return row(0x444e4231,64+len(tables),codec,rate,channels,frames,2,1,3,len(nodes),1,len(names)).ljust(64,b'\0')+tables+payload
 save('tone.dndsound',sound_bank(struct.pack('>100h',*range(100)),1,100,1,32000))
 save('compressed.dndsound',sound_bank(loop_adx(2,0x400),2,117,2,22050))
+
+# DNB2: two phase-aligned segments and a typed enum ID, independently written.
+def adaptive_bank():
+ def rows(*words):
+  return struct.pack('>'+'I'*len(words),*words)
+ names=['a','b','score','Intensity','mode','low','high','forest']
+ keys=b''.join((struct.pack('>H',len(k))+k.encode('utf-16be')).ljust(128,b'\0') for k in names)
+ samples=rows(0,0,50,0,0, 1,50,100,0,0)
+ graph=rows(2,0,4,0,0,1)
+ variables=rows(3,5,0)
+ nodes=rows(3,0,0,1,1,0,0,0, 1,0,0,1,0,0,0,0, 1,1,0,2,0,0,0,0, 7,0,0,0,0,0,0,0)
+ cases=rows(0x3f800000,2)
+ definitions=rows(4,0xff800000,0x7f800000,0,2,0)
+ options=rows(5,5,6,6)
+ music=rows(8,0,0,50,0,0,0,0,0,0)*2
+ tables=samples+graph+variables+nodes+cases+definitions+options+music+rows(0,0,0)+keys
+ return rows(0x444e4232,64+len(tables),1,32000,1,100,2,1,1,4,1,len(names),2,2,0,0)+tables+struct.pack('>100h',*range(100))
+save('adaptive.dndsound',adaptive_bank())
