@@ -13,7 +13,8 @@ enum {
   SB_RETURN,
   SB_SET,
   SB_INPUT,
-  SB_ARITHMETIC
+  SB_ARITHMETIC,
+  SB_BREAK
 };
 enum { SB_ADD, SB_SUBTRACT, SB_MULTIPLY, SB_DIVIDE };
 enum { SB_ARITHMETIC_ERROR = 3 };
@@ -164,11 +165,23 @@ static bool sb_graph_valid(const SoundBankData *b, const uint8_t *g) {
           (b->defs && !sb_music_valid(b, z, x, g)))
         return false;
       break;
-    case SB_IF: {
-      unsigned rhs = sb_word(n, 6);
-      if (!sb_in(x, v, nv) || kind == 5 || (!kind && y > 1) || y > 5 ||
-          !sb_in(sb_word(n, 4), first, count) ||
-          !sb_in(sb_word(n, 5), first, count) ||
+    case SB_IF:
+    case SB_BREAK: {
+      // Break stores the parent loop and the exit target in the two
+      // destination slots of an If. UINT_MAX means break unconditionally.
+      unsigned target = sb_word(n, 4), rhs = sb_word(n, 6);
+      if (!sb_in(target, first, count) || !sb_in(sb_word(n, 5), first, count))
+        return false;
+      if (sb_word(n, 0) == SB_BREAK) {
+        if (!b->defs || sb_word(b->node + 32 * target, 0) != SB_LOOP)
+          return false;
+        if (x == UINT_MAX) {
+          if (y || z || rhs)
+            return false;
+          break;
+        }
+      }
+      if (kind == UINT_MAX || kind == 5 || (!kind && y > 1) || y > 5 ||
           (rhs ? !sb_in(rhs - 1, v, nv) ||
                      sb_kind(sb_word(b->var + (rhs - 1) * 12, 1)) != kind
                : !isfinite(sb_float(z))))
@@ -454,6 +467,12 @@ static bool sb_compare(float a, unsigned op, float b) {
     return a >= b;
   }
 }
+static bool sb_condition(const BankPlayer *s, const uint8_t *n,
+                         const volatile float *values) {
+  unsigned rhs = sb_word(n, 6);
+  float right = rhs ? values[rhs - 1 - s->first_var] : sb_float(sb_word(n, 3));
+  return sb_compare(values[sb_word(n, 1) - s->first_var], sb_word(n, 2), right);
+}
 /* Follow only instantaneous operations. During a scheduled decision use
  * scratch values so writes and diagnostics commit together at the boundary. */
 static bool sb_step(BankPlayer *s, const uint8_t *n, unsigned *pc,
@@ -487,12 +506,9 @@ static bool sb_step(BankPlayer *s, const uint8_t *n, unsigned *pc,
     values[x] = sb_float(y);
     *pc = z;
     return true;
-  case SB_IF: {
-    unsigned rhs = sb_word(n, 6);
-    float right = rhs ? values[rhs - 1 - s->first_var] : sb_float(z);
-    *pc = sb_word(n, sb_compare(values[x], y, right) ? 4 : 5);
+  case SB_IF:
+    *pc = sb_word(n, sb_condition(s, n, values) ? 4 : 5);
     return true;
-  }
   case SB_SWITCH:
     *pc = sb_word(n, 4);
     for (unsigned k = 0; k < z; k++) {
@@ -552,20 +568,25 @@ static bool sb_advance(BankPlayer *s, unsigned *fuel) {
       s->pc = sb_word(n, 4);
       break;
     }
-    case SB_RETURN: {
-      if (s->top != x + 1)
+    case SB_RETURN:
+    case SB_BREAK: {
+      bool can_break = sb_word(n, 0) == SB_BREAK;
+      unsigned parent = can_break ? sb_word(n, 4) : x;
+      if (s->top != parent + 1)
         return false;
-      BankLoop *l = s->loops + (x - s->first);
-      const uint8_t *loop = s->bank->node + x * 32;
+      bool take_break = can_break &&
+                        (x == UINT_MAX || sb_condition(s, n, s->values));
+      BankLoop *l = s->loops + (parent - s->first);
+      const uint8_t *loop = s->bank->node + parent * 32;
       unsigned test = sb_word(loop, 6);
-      int count = sb_limit(s, x);
+      int count = sb_limit(s, parent);
       if (l->completed < INT_MAX)
         l->completed++;
-      if (l->exit || (test && sb_value(s, test - 1) != 0) ||
+      if (take_break || l->exit || (test && sb_value(s, test - 1) != 0) ||
           (count >= 0 && l->completed >= (unsigned)count)) {
         l->active = 0;
         s->top = l->parent;
-        s->pc = sb_word(loop, 5);
+        s->pc = sb_word(take_break ? n : loop, 5);
       } else
         s->pc = sb_word(loop, 4);
       break;

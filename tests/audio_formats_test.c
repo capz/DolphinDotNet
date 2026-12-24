@@ -446,6 +446,24 @@ static void check_bank(const char *root) {
     assert(dnd_audio_bank_command(clip, player, 22, NULL, 0) == (zero ? 3 : 0));
   }
   assert(!dnd_audio_dispose(clip));
+  input(root, "break.dndsound", NULL);
+  clip = start(14, 0, 8192);
+  assert(clip && complete(clip) == 1);
+  player = dnd_audio_bank_open(clip, ride, 3);
+  assert(player > 0);
+  // A true condition wins even on the last scheduled pass.
+  for (int initial = 2; initial <= 4; initial++) {
+    int count = initial > 3 ? 3 : initial;
+    assert(dnd_audio_bank_command(clip, player, 5, passes, initial) == 1);
+    assert(dnd_audio_bank_command(clip, player, 1, NULL, 0) > 0);
+    assert(dnd_audio_decode(decoder, buf, 10) == (unsigned)count + 1);
+    for (int i = 0; i < count; i++)
+      assert(sample(buf, i) == 10);
+    assert(sample(buf, count) == (initial > 3 ? 30 : 20));
+    assert(dnd_audio_bank_command(clip, player, 15, verse, 0) == count);
+    assert(dnd_audio_bank_command(clip, player, 22, NULL, 0) == 0);
+  }
+  assert(!dnd_audio_dispose(clip));
   free(math);
   free(a);
   free(y);

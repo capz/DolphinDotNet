@@ -31,9 +31,15 @@ Use `SetLoopCount("Verse", 3)` for three total passes, `SetLoopInfinite("Verse")
 for continuous repetition or `ClearLoopOverride("Verse")` for the authored policy.
 Count targets are whole numbers from 0 to 16777215. A variable target is checked
 on entry and on each return. Zero skips the body. `RequestLoopExit("Verse")`
-takes Done at the next End pass. `Stop()` stops immediately. `GetLoopState`
+requests Done at the next End pass. `Stop()` stops immediately. `GetLoopState`
 reports completed passes and the number left including the current pass.
 `CurrentSample` and `GetLoopState` allocate managed results for inspection.
+
+An End pass can also have its own Break destination. **If** uses the same
+Boolean or numeric comparisons as an If node. **Always** exits whenever that
+End pass is reached. A taken Break counts the pass and leaves the innermost
+loop immediately, including on its final pass or a simultaneous exit request.
+Otherwise the normal pass count and exit rules apply. Break consumes no frames.
 
 Each bank holds one copy of interleaved big-endian PCM16 or unencrypted ADX
 in native main memory. ADX validation captures 16 bytes of predictor history per
@@ -47,7 +53,7 @@ See `tests/generate_audio_fixtures.py` for a small DNB1 writer and
 
 ### Adaptive Echo arrangements
 
-Banks with adaptive Play, variable blocks, Set or typed inputs use DNB2.
+Adaptive Play, variable blocks, Set, Arithmetic, Break and typed inputs use DNB2.
 Existing DNB1 banks and named sample playback keep their original behavior.
 Open a player as above and use the IDs saved in the project. Renames keep IDs.
 
