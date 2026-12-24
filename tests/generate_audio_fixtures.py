@@ -178,3 +178,26 @@ def arithmetic_bank():
  tables=samples+graph+variables+nodes+definitions+rows(0,0,0)+keys
  return rows(0x444e4232,64+len(tables),1,32000,1,4,1,1,2,6,0,len(names),0,0,0,0)+tables+struct.pack('>4h',12,13,14,15)
 save('arithmetic.dndsound',arithmetic_bank())
+
+# End pass reads the value just written by Arithmetic. Break and Done play
+# different single-frame ranges, so even a one-frame routing error is visible.
+def break_bank():
+ def rows(*words):
+  return struct.pack('>'+'I'*len(words),*words)
+ def bits(x):
+  return struct.unpack('>I',struct.pack('>f',x))[0]
+ names=['body','outro','done','ride','passes','verse']
+ keys=b''.join((struct.pack('>H',len(k))+k.encode('utf-16be')).ljust(128,b'\0') for k in names)
+ samples=rows(0,0,1,0,0, 1,1,2,0,0, 2,2,3,0,0)
+ graph=rows(3,0,7,0,0,1)
+ variable=rows(4,1,bits(2))
+ nodes=rows(4,5,0,3,1,5,0,0,  # Loop, at most three passes
+            1,0,2,0,0,0,0,0,  # Play body
+            8,0,1,bits(1),3,0,0,0,  # passes -= 1
+            9,0,3,bits(0),0,4,0,0,  # End pass, break if passes <= 0
+            1,1,6,0,0,0,0,0,  # Break -> outro
+            1,2,6,0,0,0,0,0,  # Done -> done
+            0,0,0,0,0,0,0,0)
+ tables=samples+graph+variable+nodes+rows(4,bits(-100),bits(100),0,0,0,0,0,0)+keys
+ return rows(0x444e4232,64+len(tables),1,32000,1,3,3,1,1,7,0,len(names),0,0,0,0)+tables+struct.pack('>3h',10,20,30)
+save('break.dndsound',break_bank())
