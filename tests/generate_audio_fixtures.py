@@ -159,3 +159,22 @@ def adaptive_bank():
  tables=samples+graph+variables+nodes+cases+definitions+options+music+rows(0,0,0)+keys
  return rows(0x444e4232,64+len(tables),1,32000,1,100,2,1,1,4,1,len(names),2,2,0,0)+tables+struct.pack('>100h',*range(100))
 save('adaptive.dndsound',adaptive_bank())
+
+# DNB2: run all four operations before the first audible frame.
+def arithmetic_bank():
+ def rows(*words):
+  return struct.pack('>'+'I'*len(words),*words)
+ def bits(x):
+  return struct.unpack('>I',struct.pack('>f',x))[0]
+ names=['tone','math','A','Y']
+ keys=b''.join((struct.pack('>H',len(k))+k.encode('utf-16be')).ljust(128,b'\0') for k in names)
+ samples=rows(0,0,4,0,0)
+ graph=rows(1,0,6,0,0,2)
+ variables=rows(2,1,bits(10), 3,1,bits(-2))
+ nodes=rows(8,0,0,bits(-2),1,0,0,0, 8,0,1,bits(-1),2,0,0,0,
+            8,0,2,bits(-2),3,0,0,0, 8,0,3,0,4,2,0,0,
+            1,0,5,0,0,0,0,0, 0,0,0,0,0,0,0,0)
+ definitions=b''.join(rows(i,bits(-100),bits(100),0,0,0) for i in [2,3])
+ tables=samples+graph+variables+nodes+definitions+rows(0,0,0)+keys
+ return rows(0x444e4232,64+len(tables),1,32000,1,4,1,1,2,6,0,len(names),0,0,0,0)+tables+struct.pack('>4h',12,13,14,15)
+save('arithmetic.dndsound',arithmetic_bank())

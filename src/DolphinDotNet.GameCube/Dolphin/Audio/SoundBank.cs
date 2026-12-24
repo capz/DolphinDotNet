@@ -100,7 +100,7 @@ public sealed class ArrangementPlayer : IDisposable
         if (Command(19, id, value) == 0) throw new ArgumentOutOfRangeException(nameof(value));
     }
     public void SetEnumById(string id, string optionId) => Command(21, optionId, Command(20, id));
-    /// <summary>0 for success, 1 for invalid routing, 2 for a decoder failure.</summary>
+    /// <summary>0 for success, 1 for invalid routing, 2 for decoder failure, 3 for a skipped arithmetic write.</summary>
     public int PlaybackError => Command(22);
     public void ResetVariables() => Command(3);
 
