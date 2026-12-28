@@ -6,6 +6,29 @@ internal static class Program
     private static async Task<int> Main()
     {
         if (Controller.GetState().IsConnected) return 1;
+        var keys=new KeyboardInput();
+        keys.BeginFrame();
+        keys.Sample(1,0x1100000);
+        if(keys.Count!=0||!keys.IsHeld(1,16))return 18;
+        keys.Sample(1,0x1000000);
+        if(!keys.Released(0))return 19;
+        keys.BeginFrame();
+        keys.Sample(1,0x1105400);
+        if(keys.Character(0)!='A'||!keys.Shift(0)||keys.Port(0)!=1)return 20;
+        keys.BeginFrame();
+        keys.Advance(1,449);
+        if(keys.Count!=0)return 21;
+        keys.Advance(1,1);
+        if(!keys.Repeat(0)||keys.Character(0)!='A')return 22;
+        keys.Sample(1,0);
+        if(keys.Connected)return 23;
+        keys.BeginFrame();
+        keys.Sample(2,0x1000000);
+        keys.Sample(2,0x1561200);
+        if(keys.Character(1)!=0||!keys.Control(1))return 24;
+        keys.BeginFrame();
+        keys.Advance(2,500);
+        if(keys.Count!=0)return 25;
         var controls=new PlayerControls();
         Controller.Update();
         var first=Controller.GetState();
