@@ -1,11 +1,11 @@
 /* Included by storage.c: one registry for managed, native and asset I/O paths. */
 #define MOUNT_EVENT_CAP 16
-static DndMountInfo mount_registry[7];
+static DndMountInfo mount_registry[DND_DEVICE_COUNT];
 static DndMountChange mount_events[MOUNT_EVENT_CAP];
 static unsigned mount_event_head, mount_event_count;
 static bool mount_event_overflow, mount_polling;
 static int64_t mount_sequence, mount_identity;
-static bool filesystem_device(int d) { return d>=0 && d<7 && d!=4 && d!=5; }
+static bool filesystem_device(int d) { return d>=0 && d < DND_DEVICE_COUNT && d!=4 && d!=5; }
 static void mount_enqueue(int d,int reason) {
   DndMountInfo *info=&mount_registry[d];
   snprintf(info->root_path,sizeof(info->root_path),"%s:/",prefixes[d]);
@@ -51,7 +51,7 @@ bool dnd_storage_get_mount_info(int d,DndMountInfo *info) {
 }
 int dnd_storage_last_mount_device(void) {
   storage_barrier();int found=-1;int64_t latest=0;
-  for(int d=0;d<7;d++)if(filesystem_device(d)&&mount_registry[d].last_mount_sequence>latest) {
+  for(int d=0;d < DND_DEVICE_COUNT;d++)if(filesystem_device(d)&&mount_registry[d].last_mount_sequence>latest) {
     latest=mount_registry[d].last_mount_sequence;found=d;
   }
   return found;
@@ -116,7 +116,7 @@ static void mount_removed(int d) {
 }
 void dnd_storage_poll(void) {
   storage_barrier();if(mount_polling)return;mount_polling=true;
-  for(int d=0;d<7;d++)if(filesystem_device(d)&&mounted[d]) {
+  for(int d=0;d < DND_DEVICE_COUNT;d++)if(filesystem_device(d)&&mounted[d]) {
     int presence;
     if(d==3&&iso_source_device>=0)presence=mounted[iso_source_device]?mount_presence(iso_source_device):0;
     else presence=mount_presence(d);
@@ -295,4 +295,46 @@ int dnd_storage_open_mounted(int d,int64_t id,DndString *relative,int mode,int a
   /* No managed allocation or scheduler boundary between generation validation
    * and opening the native handle. The UTF-8 bridge preserves normal checks. */
   return dnd_fs_open_utf8_native(full,mode,access,share);
+}
+
+/* Access bits alone do not catch write-protected cards, full volumes or a
+ * read-only DVM driver. Never truncate or remove another caller's file. */
+int dnd_storage_probe_writable(int d,DndString *directory) {
+  storage_barrier();
+  if(!filesystem_device(d))return DND_MOUNT_UNSUPPORTED;
+  if(d==3||d>=DND_FLIPPY)return DND_MOUNT_READ_ONLY;
+  if(!mounted[d])return DND_MOUNT_MEDIA_UNAVAILABLE;
+  char relative[PATH_CAP],path[PATH_CAP];
+  DndEhFrame frame;dnd_eh_push(&frame);
+  if(setjmp(frame.environment)){dnd_eh_pop(&frame);dnd_exception_clear();return DND_MOUNT_INVALID_CONFIGURATION;}
+  bool valid=utf8(directory,relative);dnd_eh_pop(&frame);
+  if(!valid||relative[0]=='/'||strchr(relative,':')||strchr(relative,'\\')||
+     strstr(relative,"../")||!strcmp(relative,"..")||strstr(relative,"/.."))return DND_MOUNT_INVALID_CONFIGURATION;
+#ifdef DND_GAMECUBE_STORAGE
+  int n=snprintf(path,sizeof(path),"%s:/%s",prefixes[d],relative);
+#else
+  int n=snprintf(path,sizeof(path),"%s/%s",roots[d],relative);
+#endif
+  if(n<0||n+16>=PATH_CAP)return DND_MOUNT_INVALID_CONFIGURATION;
+  if(path[n-1]!='/')path[n++]='/';
+  int error=EEXIST;
+  for(unsigned i=0;i<16;i++){
+    snprintf(path+n,16,"DNDPRB%02u.TMP",i);
+    int fd=open(path,O_CREAT|O_EXCL|O_WRONLY,0600);
+    if(fd<0){error=errno;if(error==EEXIST)continue;break;}
+    ssize_t written=write(fd,".",1);
+    error=written==1?0:written<0?errno:EIO;
+    if(close(fd)<0&&!error)error=errno;
+    if(unlink(path)<0&&!error)error=errno;
+    break;
+  }
+  if(!error)return DND_MOUNT_SUCCESS;
+  mount_record_failure(d,error);
+  if(error==EROFS)return DND_MOUNT_READ_ONLY;
+  if(error==EACCES||error==EPERM)return DND_MOUNT_ACCESS_DENIED;
+  if(error==ENOSPC)return DND_MOUNT_NO_SPACE;
+  if(error==ENOENT||error==ENOTDIR)return DND_MOUNT_DIRECTORY_NOT_FOUND;
+  if(error==ENODEV)return DND_MOUNT_MEDIA_UNAVAILABLE;
+  if(error==EBUSY||error==EEXIST)return DND_MOUNT_BUSY;
+  return DND_MOUNT_IO_ERROR;
 }

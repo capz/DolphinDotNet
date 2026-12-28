@@ -587,3 +587,36 @@ Swiss is an external prerequisite, not bundled by this SDK. It handles NKit,
 ODE selection and game patches; extracting an ISO's DOL alone does not set up
 its disc or boot environment. Test the installed Swiss and GC Loader firmware
 on hardware; host path tests do not establish a successful console handoff.
+
+## Loose ODE files and writable destinations
+
+Use `LaunchContentLocation.AppFallbacks("Games/MyGame")` for the standard
+ordered search. It tries `sd:/`, `cardb:/`, `gcloader:/`, `fldrv:/`,
+`carda:/`, then `wkf:/`. The app chooses the relative directory and validates
+its payload. Explicit launch paths retain their directory. FlippyDrive
+internal flash (`fdffs:/`) requires an explicit path.
+
+| StorageDevice | Root | SDK access |
+|---|---|---|
+| FlippyDrive | `fldrv:/` | Read files by name using the firmware file protocol |
+| FlippyFlash | `fdffs:/` | Read files by name, one firmware handle at a time |
+| WiikeyFusion | `wkf:/` | Read FAT/exFAT sectors on Wiikey or Wasp Fusion |
+
+The FlippyDrive adapter requires firmware 1.0 or later and supports stat,
+open, read, seek and close for individual files up to 2 GiB minus one byte.
+It does not enumerate folders. All three roots retain their Swiss spelling
+in `DiscLauncher.GetSwissImagePath`. Release the physical disc before
+probing ODE storage. Switching to raw card access can change the active
+disc mapping. Hardware testing is still needed for each device.
+
+Use `Storage.MountWritable("sd:/")` for an updater staging root, or
+`Storage.MountWritable("sd:/games")` for an existing destination directory.
+The device and configuration overloads accept an optional relative directory.
+Check `result.Succeeded` and `result.Failure` before staging. DVD, file-backed
+disc images and read-only adapters return `ReadOnly` without mounting.
+On other devices a temporary file is exclusively created, written, closed and
+removed. The result distinguishes unavailable media, missing directories,
+permissions, full media, busy probes and other I/O failures. No space is
+reserved. Keep checking write and commit errors. A failed probe releases a
+newly acquired mount and preserves a borrowed mount. MountInfo.IsReadOnly
+describes the adapter capability, not the current medium's free space or lock.

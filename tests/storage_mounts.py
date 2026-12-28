@@ -18,6 +18,8 @@ def main():
         work=Path(temp)
         run(*flags,"tests/mount_disc_gate_test.c","-o",work/"gate")
         run(work/"gate")
+        run(*flags,"tests/storage_ode_test.c","-o",work/"ode")
+        run(work/"ode")
         common=[]
         for index,source in enumerate(runtime[1:]):
             obj=work/('runtime-'+str(index)+'.o')

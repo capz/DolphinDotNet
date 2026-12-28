@@ -3,8 +3,8 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 namespace Dolphin.Storage;
-public enum StorageDevice { SdSlotA, SdSlotB, SdSerialPort2, DvdDrive, MemoryCardSlotA, MemoryCardSlotB, GcLoader }
-public enum StorageMedia { None, SdCard, SdSerialPort1, Mmce, GcLoader }
+public enum StorageDevice { SdSlotA, SdSlotB, SdSerialPort2, DvdDrive, MemoryCardSlotA, MemoryCardSlotB, GcLoader, FlippyDrive, WiikeyFusion, FlippyFlash }
+public enum StorageMedia { None, SdCard, SdSerialPort1, Mmce, GcLoader, FlippyDrive, WiikeyFusion, FlippyFlash }
 public enum DiscFormat { Iso9660=1, Fst=2 }
 /// <summary>Streaming create-new writer. Only Complete publishes the file;
 /// disposing without Complete discards staged bytes. The file's final

@@ -13,15 +13,24 @@ internal static class Program
     }
     public static int Main()
     {
-        if(StorageApi.GetLastMount()!=null||StorageApi.GetMounts().Length!=5)return 1;
+        if(StorageApi.GetLastMount()!=null||StorageApi.GetMounts().Length!=8)return 1;
         if(StorageApi.GetMountedMedia(StorageDevice.SdSerialPort2)!=StorageMedia.None)return 20;
         if(StorageApi.Remount(StorageDevice.SdSerialPort2).Failure!=MountFailure.NoPreviousConfiguration)return 2;
+        if(StorageApi.MountWritable("dvd:/").Failure!=MountFailure.ReadOnly ||
+           StorageApi.MountWritable("wkf:/games").Failure!=MountFailure.ReadOnly ||
+           StorageApi.MountWritable("fldrv:/").Failure!=MountFailure.ReadOnly ||
+           StorageApi.MountWritable("fdffs:/").Failure!=MountFailure.ReadOnly ||
+           StorageApi.MountWritable("sd:/../").Failure!=MountFailure.InvalidConfiguration ||
+           StorageApi.MountWritable("unknown:/").Failure!=MountFailure.Unsupported ||
+           StorageApi.GetLastMount()!=null)return 30;
         StorageApi.MountChanged+=Changed;
         if(!StorageApi.Mount(StorageDevice.SdSerialPort2))return 3;
         if(StorageApi.GetMountedMedia(StorageDevice.SdSerialPort2)!=StorageMedia.SdCard)return 21;
         var first=StorageApi.GetMountInfo(StorageDevice.SdSerialPort2);
         if(first.State!=MountState.Mounted||first.LastSuccessfulConfiguration==null||first.RootPath!="sd:/")return 4;
         if(!StorageApi.TryGetMountedFileSystem(StorageDevice.SdSerialPort2,out var fs)||!fs!.IsValid)return 5;
+        if(!StorageApi.MountWritable("sdc:/").Succeeded ||
+           StorageApi.MountWritable("sd:/missing").Failure!=MountFailure.DirectoryNotFound || !fs.IsValid)return 31;
         using(var stream=fs.Open("registry.bin",FileMode.Create,FileAccess.Write))stream.Write(new byte[]{7,8},0,2);
         StorageApi.Poll();if(changes!=1)return 6;
         StorageApi.Unmount(StorageDevice.SdSerialPort2);
