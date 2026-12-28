@@ -39,7 +39,9 @@ typedef struct {
 } DndMaterial;
 typedef struct {
   unsigned width, height, levels, size;
-  int wrap_s, wrap_t, linear, cache;
+  int wrap_s, wrap_t;
+  unsigned short linear, format;
+  int cache;
   unsigned hash; /* Retained immutable content hash for sliced cache restore. */
   /* The public DNMD snapshot retains its original layout while resident
    * storage omits pixels already owned by the shared texture cache. */

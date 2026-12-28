@@ -93,6 +93,37 @@ MipBudgetTests.Run(root,output);
 string gltf=Path.Combine(output,"animated.gltf"),package=Path.Combine(output,"sd","animated.dndmodel");File.WriteAllText(gltf,root.ToJsonString());ModelConverter.Convert(gltf,package);
 byte[] bytes=File.ReadAllBytes(package);if(BinaryPrimitives.ReadUInt32BigEndian(bytes)!=0x444e444d)throw new Exception("Package magic.");
 int textureOffset=checked((int)BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan(16+3*16+4)));var texture=bytes.AsSpan(textureOffset+4+28,64);if(texture[0]!=255||texture[1]!=0||texture[3]!=30||texture[32]!=0||texture[33]!=50||texture[40]!=40)throw new Exception("GX RGBA8 tile fixture.");
+{
+    string target=Path.Combine(output,"sd","cmpr.dndmodel");
+    ModelConverter.Convert(gltf,target,new ImportOptions { CompressModelTextures=true });
+    byte[] cmpr=File.ReadAllBytes(target);
+    int at=BinaryPrimitives.ReadInt32BigEndian(cmpr.AsSpan(68))+4;
+    var record=cmpr.AsSpan(at,60);
+    if((BinaryPrimitives.ReadInt32BigEndian(record[20..])&~1)!=ModelTexture.Cmpr ||
+        BinaryPrimitives.ReadInt32BigEndian(record[24..])!=32 ||
+        !record.SequenceEqual(ModelTexture.Compress(bytes.AsSpan(textureOffset+4,92))) ||
+        !record.SequenceEqual(ModelTexture.Compress(record)))
+        throw new Exception("CMPR 4x4 padding or sampler");
+    var rgba=bytes.AsSpan(textureOffset+4,92).ToArray();
+    // A black gutter and a white highlight must not turn orange fur grey.
+    var accent=(byte[])rgba.Clone();
+    for(int i=0;i<16;i++){
+        accent[28+i*2]=255;
+        accent[29+i*2]=(byte)(i<4?0:255);
+        accent[60+i*2]=(byte)(i<4?0:i<14?118:255);
+        accent[61+i*2]=(byte)(i<14?0:255);
+    }
+    var block=ModelTexture.Compress(accent).AsSpan(28,8);
+    int index=block[5]>>6;
+    if(index>1||(BinaryPrimitives.ReadUInt16BigEndian(block[(index*2)..])&0xf81f)!=0xf800)
+        throw new Exception("CMPR saturated accent lost to black and white endpoints");
+    rgba[28]=127;
+    if(!ModelTexture.Compress(rgba).SequenceEqual(rgba))throw new Exception("Smooth alpha lost");
+    rgba[28]=0;
+    if((ModelTexture.Compress(rgba)[32]>>6)!=3)throw new Exception("Cutout coverage lost");
+    rgba[20]=1;
+    try{ModelTexture.Compress(rgba);throw new Exception("Unknown sampler accepted");}catch(InvalidDataException){}
+}
 ModelConverter.Convert(gltf,package+".second");if(!bytes.SequenceEqual(File.ReadAllBytes(package+".second")))throw new Exception("Nondeterministic package.");
 {
     // glTF BLEND maps to DNMD mode bit 2, consumed by the existing depth-sorted

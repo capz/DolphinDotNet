@@ -307,7 +307,7 @@ static int draw_model_selected(DndInstance *in,const float world[16],const DndDr
       DndTexture *tx = &model->texture[mat->texture];
       GXTexObj tex;
       GX_InitTexObj(&tex, tx->data, (u16)tx->width, (u16)tx->height,
-                    GX_TF_RGBA8, (u8)tx->wrap_s, (u8)tx->wrap_t,
+                    (u8)tx->format, (u8)tx->wrap_s, (u8)tx->wrap_t,
                     tx->levels > 1);
       GX_InitTexObjLOD(
           &tex,
@@ -335,7 +335,7 @@ static int draw_model_selected(DndInstance *in,const float world[16],const DndDr
       selected=&imported;
 #if defined(DND_GAMECUBE_STORAGE) || defined(DND_MODEL_GX_TEST)
       if(!reuse){DndTexture *tx=&model->texture[mat->secondary];GXTexObj tex;
-      GX_InitTexObj(&tex,tx->data,(u16)tx->width,(u16)tx->height,GX_TF_RGBA8,(u8)tx->wrap_s,(u8)tx->wrap_t,tx->levels>1);
+      GX_InitTexObj(&tex,tx->data,(u16)tx->width,(u16)tx->height,(u8)tx->format,(u8)tx->wrap_s,(u8)tx->wrap_t,tx->levels>1);
       GX_InitTexObjLOD(&tex,tx->levels>1?(tx->linear?GX_LIN_MIP_LIN:GX_NEAR_MIP_NEAR):(tx->linear?GX_LINEAR:GX_NEAR),tx->linear?GX_LINEAR:GX_NEAR,0,(f32)(tx->levels-1),0,GX_FALSE,GX_FALSE,GX_ANISO_1);
       dnd_draw_backend_imported_sampler(&tex,1,tx->levels,tx->linear,tx->wrap_s,tx->wrap_t);
       GX_LoadTexObj(&tex,GX_TEXMAP1);
