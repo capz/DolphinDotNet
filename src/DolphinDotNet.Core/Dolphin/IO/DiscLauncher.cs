@@ -32,6 +32,9 @@ public static class DiscLauncher
         else if(imagePath.StartsWith("carda:/")){prefix="sda:/";start=7;}
         else if(imagePath.StartsWith("cardb:/")){prefix="sdb:/";start=7;}
         else if(imagePath.StartsWith("sd:/")){prefix="sdc:/";start=4;}
+        else if(imagePath.StartsWith("fldrv:/")){prefix="fldrv:/";start=7;}
+        else if(imagePath.StartsWith("wkf:/")){prefix="wkf:/";start=5;}
+        else if(imagePath.StartsWith("fdffs:/")){prefix="fdffs:/";start=7;}
         else throw new ArgumentException("Swiss image boot requires a full mounted SD-volume path.");
         if(imagePath.Length<start+5||imagePath.Length>900)throw new ArgumentException("Invalid Swiss image path.");
         int component=start;

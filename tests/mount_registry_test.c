@@ -18,8 +18,8 @@ static DndString *text(const char *s){return dnd_string_from_utf8(&heap,s);}
 int FAT_getAttr(const char *path){(void)path;return 0;}
 int FAT_setAttr(const char *path,unsigned attributes){(void)path;(void)attributes;return 0;}
 int dnd_gc_contiguous_extents(int d,const char *path,unsigned *extents){(void)d;(void)path;(void)extents;return -ENOTSUP;}
-static int physical_presence[7]={1,1,1,1,1,1,1};
-static int backend_calls, backend_unmounts[7];
+static int physical_presence[DND_DEVICE_COUNT]={1,1,1,1,1,1,1,1,1,1};
+static int backend_calls, backend_unmounts[DND_DEVICE_COUNT];
 static bool fail_image, fail_volume;
 static bool fail_unmount;
 static bool card_present[2],remove_during_serial_read;

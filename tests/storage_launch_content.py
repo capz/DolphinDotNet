@@ -61,7 +61,7 @@ def install(root, directory='apps/example', identity=7):
 
 def prepare_volumes(work, scenario, image_backend):
     suffix = ':' if image_backend else ''
-    for device in ('carda', 'cardb', 'sd', 'gcloader'):
+    for device in ('carda', 'cardb', 'sd', 'gcloader', 'fldrv', 'wkf', 'fdffs'):
         if device == 'carda' and scenario in (3, 4):
             continue
         install(work / (device + suffix), identity=1 if scenario == 3 and device == 'gcloader' else 7)

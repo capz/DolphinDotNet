@@ -24,6 +24,7 @@ internal static class NativeStorage
     internal static int Remount(int device)=>throw Unsupported();
     internal static void PollMounts()=>throw Unsupported();
     internal static bool MountHandlerEquals(object first,object second)=>throw Unsupported();
+    internal static int ProbeWritable(int device,string directory)=>throw Unsupported();
     internal static int MountConfigured(int device,int kind,int format,string image,long partition,int filesystem,
         int pages,int sectors,int source,long sourcePartition,int sourceFs,int sourcePages,int sourceSectors)=>throw Unsupported();
     internal static int OpenMounted(int device,long mountId,string relative,int mode,int access,int share)=>throw Unsupported();

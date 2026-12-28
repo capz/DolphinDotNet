@@ -44,8 +44,8 @@ static void storage_barrier(void) {
 
 #define PATH_CAP 1024
 #define HANDLE_CAP 32
-static const char *prefixes[7] = {"carda", "cardb", "sd", "dvd", "mca", "mcb", "gcloader"};
-static bool mounted[7];
+static const char *prefixes[DND_DEVICE_COUNT] = {"carda", "cardb", "sd", "dvd", "mca", "mcb", "gcloader", "fldrv", "wkf", "fdffs"};
+static bool mounted[DND_DEVICE_COUNT];
 static void mount_record_success(int device,const DndMountConfiguration *configuration);
 static void mount_record_failure(int device,int error);
 static void mount_record_unmounted(int device);
@@ -86,7 +86,7 @@ static int iso_source_device = -1;
 static unsigned card_users[2];
 static int card_sessions[2],next_card_session=1;
 #ifndef DND_GAMECUBE_STORAGE
-static char roots[7][PATH_CAP];
+static char roots[DND_DEVICE_COUNT][PATH_CAP];
 #endif
 static char cwd[PATH_CAP] = "sd:/";
 typedef struct {
@@ -107,8 +107,8 @@ static FileHandle files[HANDLE_CAP];
 static DirectoryHandle directories[HANDLE_CAP];
 static int next_token = 1;
 /* One outstanding staged write per writable FAT/exFAT volume. */
-static DndContiguousWriter contiguous_writers[7];
-static int contiguous_tokens[7], next_contiguous_token = 1;
+static DndContiguousWriter contiguous_writers[DND_DEVICE_COUNT];
+static int contiguous_tokens[DND_DEVICE_COUNT], next_contiguous_token = 1;
 static void contiguous_root(int d,char path[PATH_CAP]) {
 #ifdef DND_GAMECUBE_STORAGE
   snprintf(path,PATH_CAP,"%s:/",prefixes[d]);
@@ -205,7 +205,7 @@ static bool utf8(DndString *s, char out[PATH_CAP]) {
   return true;
 }
 static int device_name(const char *s, size_t len) {
-  for (int i = 0; i < 7; i++)
+  for (int i = 0; i < DND_DEVICE_COUNT; i++)
     if (strlen(prefixes[i]) == len && !strncmp(s, prefixes[i], len))
       return i;
   return -1;
@@ -317,7 +317,7 @@ static int resolve(DndString *path, char canonical[PATH_CAP],
   return device;
 }
 static bool valid_device(int d) {
-  if (d < 0 || d >= 7) {
+  if (d < 0 || d >= DND_DEVICE_COUNT) {
     fail(EINVAL, "Invalid device.");
     return false;
   }
@@ -327,12 +327,12 @@ bool dnd_storage_is_mounted(int d) {
   storage_barrier(); return valid_device(d) && mounted[d]; }
 int dnd_storage_mounted_media(int d) {
   storage_barrier();
-  if (!valid_device(d) || !mounted[d] || (d > 2 && d != 6))
+  if (!valid_device(d) || !mounted[d] || (d > 2 && d < 6))
     return DND_STORAGE_MEDIA_NONE;
 #ifdef DND_GAMECUBE_STORAGE
   return dnd_gc_storage_mounted_media(d);
 #else
-  return d == 6 ? DND_STORAGE_MEDIA_GC_LOADER : DND_STORAGE_MEDIA_SD;
+  return d>=DND_FLIPPY ? DND_STORAGE_MEDIA_FLIPPY+d-DND_FLIPPY : d == 6 ? DND_STORAGE_MEDIA_GC_LOADER : DND_STORAGE_MEDIA_SD;
 #endif
 }
 static bool storage_mount_volume(int d,const DndMountConfiguration *request) {
@@ -363,7 +363,7 @@ static bool storage_mount_volume(int d,const DndMountConfiguration *request) {
   struct stat st;
   mounted[d] = stat(roots[d], &st) == 0 && S_ISDIR(st.st_mode);
 #endif
-  if (mounted[d] && d != 3) {
+  if (mounted[d] && (unsigned)d < DND_FLIPPY && d != 3) {
     char root[PATH_CAP];
     contiguous_root(d,root);
     int recovery=dnd_contiguous_recover(root);
@@ -453,7 +453,7 @@ void dnd_storage_select_gcloader_disc_image(DndString *path) {
   if(device<0)return;
   if(device!=6) {fail(EINVAL,"Physical disc selection requires gcloader:/.");return;}
   if(mounted[3]) {fail(EBUSY,"Unmount dvd:/ before physical disc selection.");return;}
-  for(int d=0;d<7;d++)if(contiguous_tokens[d]) {
+  for(int d=0;d < DND_DEVICE_COUNT;d++)if(contiguous_tokens[d]) {
     fail(EBUSY,"Complete all contiguous writes before physical disc selection.");return;
   }
   for(int i=0;i<HANDLE_CAP;i++)if(files[i].token && files[i].fd>=0 && (files[i].access&2)) {
@@ -545,7 +545,7 @@ void dnd_storage_unmount(int d) {
 }
 void dnd_storage_shutdown(void) {
   storage_barrier();
-  for(int d=0;d<7;d++) {
+  for(int d=0;d < DND_DEVICE_COUNT;d++) {
     if(contiguous_tokens[d]) {
       dnd_contiguous_abort(&contiguous_writers[d]);
       contiguous_tokens[d]=0;
@@ -558,7 +558,7 @@ void dnd_storage_shutdown(void) {
   /* The ISO-backed dvd volume owns a file on another mounted device. */
   dnd_storage_unmount(3);
   card_users[0] = card_users[1] = 0;
-  for (int d = 0; d < 7; d++) dnd_storage_unmount(d);
+  for (int d = 0; d < DND_DEVICE_COUNT; d++) dnd_storage_unmount(d);
 }
 DndString *dnd_fs_full_path(DndManagedHeap *heap, DndString *path) {
   storage_barrier();
@@ -729,8 +729,8 @@ int dnd_fs_open(DndString *path, int mode, int access, int share) {
     fail(EINVAL, "Invalid file mode/access/share.");
     return 0;
   }
-  if (d == 3 && access != 1) {
-    fail(EROFS, "DVD filesystem is read-only.");
+  if ((d == 3 || d >= DND_FLIPPY) && (access != 1 || mode==4)) {
+    fail(EROFS, "Filesystem is read-only.");
     return 0;
   }
   int slot = -1;
@@ -980,7 +980,7 @@ static int auto_copy_metadata(void *context,const char *original,
 static void auto_clean_file(const char *canonical,int device) {
   if(!auto_defrag_enabled)return;
 #ifdef DND_GAMECUBE_STORAGE
-  if(device<0 || device==3 || device==4 || device==5 ||
+  if(device<0 || device==3 || device==4 || device==5 || device>=DND_FLIPPY ||
      !mounted[device] || contiguous_tokens[device] ||
      busy(canonical) || (device==iso_source_device && mounted[3]))
     return;
@@ -1021,7 +1021,7 @@ int dnd_fs_defrag_analyze(DndString *path) {
   char canonical[PATH_CAP],native[PATH_CAP];
   int d=resolve(path,canonical,native);
   if(d<0)return -1;
-  if(d==3 || d==4 || d==5) {fail(ENOSYS,"Extent analysis requires FAT32/exFAT SD storage.");return -1;}
+  if(d==3 || d==4 || d==5 || d>=DND_FLIPPY) {fail(ENOSYS,"Extent analysis requires FAT32/exFAT SD storage.");return -1;}
   if(busy(canonical) || contiguous_tokens[d]) {fail(EBUSY,"File is open or a contiguous write is active.");return -1;}
 #ifdef DND_GAMECUBE_STORAGE
   unsigned extents=0;
@@ -1039,7 +1039,7 @@ int dnd_fs_defrag_optimize(DndString *path) {
   char canonical[PATH_CAP],native[PATH_CAP],root[PATH_CAP];
   int d=resolve(path,canonical,native);
   if(d<0)return -1;
-  if(d==3 || d==4 || d==5) {fail(EROFS,"Optimization requires writable SD storage.");return -1;}
+  if(d==3 || d==4 || d==5 || d>=DND_FLIPPY) {fail(EROFS,"Optimization requires writable SD storage.");return -1;}
   if(busy(canonical) || contiguous_tokens[d] ||
      (d==iso_source_device && mounted[3])) {
     fail(EBUSY,"File is in use or the SD volume backs a mounted DVD.");
@@ -1065,7 +1065,7 @@ static int auto_contiguous_write(DndString *path,DndArray *data) {
   char canonical[PATH_CAP],native[PATH_CAP],root[PATH_CAP];
   int device=resolve(path,canonical,native);
   if(device<0)return -1;
-  if(device==3 || device==4 || device==5 || contiguous_tokens[device] ||
+  if(device==3 || device==4 || device==5 || device>=DND_FLIPPY || contiguous_tokens[device] ||
      busy(canonical) || (device==iso_source_device && mounted[3]))
     return 0;
   struct stat st;
@@ -1225,8 +1225,8 @@ void dnd_fs_delete(DndString *path, bool directory) {
   int d = resolve(path, canonical, native);
   if (d < 0)
     return;
-  if (d == 3) {
-    fail(EROFS, "DVD is read-only.");
+  if (d == 3 || d >= DND_FLIPPY) {
+    fail(EROFS, "Filesystem is read-only.");
     return;
   }
   if (strchr(canonical, ':')[2] == 0) {
@@ -1247,8 +1247,8 @@ void dnd_fs_move(DndString *source, DndString *destination) {
   int ad = resolve(source, a, an), bd = resolve(destination, b, bn);
   if (ad < 0 || bd < 0)
     return;
-  if (ad == 3 || bd == 3) {
-    fail(EROFS, "DVD is read-only.");
+  if (ad == 3 || bd == 3 || ad >= DND_FLIPPY || bd >= DND_FLIPPY) {
+    fail(EROFS, "Filesystem is read-only.");
     return;
   }
   if (ad != bd) {
@@ -1281,7 +1281,7 @@ static int contiguous_count(void *context,const char *path,unsigned *extents) {
 #endif
 }
 static int contiguous_find(int token) {
-  for(int d=0;d<7;d++)if(token>0 && contiguous_tokens[d]==token)return d;
+  for(int d=0;d < DND_DEVICE_COUNT;d++)if(token>0 && contiguous_tokens[d]==token)return d;
   fail(EBADF,"Invalid contiguous file writer.");
   return -1;
 }
@@ -1290,7 +1290,7 @@ int dnd_fs_contiguous_begin(DndString *path,int64_t length) {
   char canonical[PATH_CAP],native[PATH_CAP],root[PATH_CAP];
   int d=resolve(path,canonical,native);
   if(d<0)return 0;
-  if(d==3 || d==4 || d==5) {
+  if(d==3 || d==4 || d==5 || d>=DND_FLIPPY) {
     fail(EROFS,"Contiguous files require writable SD storage.");
     return 0;
   }
@@ -1342,7 +1342,7 @@ int dnd_fs_contiguous_complete_step(int token) {
 }
 void dnd_fs_contiguous_abort(int token) {
   storage_barrier();
-  for(int d=0;d<7;d++)if(token>0 && contiguous_tokens[d]==token) {
+  for(int d=0;d < DND_DEVICE_COUNT;d++)if(token>0 && contiguous_tokens[d]==token) {
     int rc=dnd_contiguous_abort(&contiguous_writers[d]);
     contiguous_tokens[d]=0;
     if(rc<0)fail(-rc,"Contiguous file cleanup failed.");
@@ -1356,8 +1356,8 @@ void dnd_fs_mkdir(DndString *path) {
   int d = resolve(path, canonical, native);
   if (d < 0)
     return;
-  if (d == 3) {
-    fail(EROFS, "DVD is read-only.");
+  if (d == 3 || d >= DND_FLIPPY) {
+    fail(EROFS, "Filesystem is read-only.");
     return;
   }
   size_t start;

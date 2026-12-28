@@ -52,7 +52,7 @@ internal static class Program
     }
     private static void Unmounted()
     {
-        for(int i=0;i<7;i++)if(i!=4&&i!=5)Check(!StorageApi.IsMounted((StorageDevice)i),"resolver left an unexpected mount");
+        for(int i=0;i<10;i++)if(i!=4&&i!=5)Check(!StorageApi.IsMounted((StorageDevice)i),"resolver left an unexpected mount");
     }
     private static void NoMountAttempts()
     {
@@ -89,10 +89,16 @@ internal static class Program
     }
     private static void Aliases()
     {
-        string[] aliases={"sd","sdc","sd2","sd2sp2","SD2SP2","carda","sda","CARDA","cardb","sdb","SDB","gcldr","gcloader","GCLDR"};
+        string[] aliases={"sd","sdc","sd2","sd2sp2","SD2SP2","carda","sda","CARDA","cardb","sdb","SDB","gcldr","gcloader","GCLDR","FLDRV","wkf","fdffs"};
         StorageDevice[] devices={StorageDevice.SdSerialPort2,StorageDevice.SdSerialPort2,StorageDevice.SdSerialPort2,StorageDevice.SdSerialPort2,StorageDevice.SdSerialPort2,
             StorageDevice.SdSlotA,StorageDevice.SdSlotA,StorageDevice.SdSlotA,StorageDevice.SdSlotB,StorageDevice.SdSlotB,StorageDevice.SdSlotB,
-            StorageDevice.GcLoader,StorageDevice.GcLoader,StorageDevice.GcLoader};
+            StorageDevice.GcLoader,StorageDevice.GcLoader,StorageDevice.GcLoader,
+            StorageDevice.FlippyDrive,StorageDevice.WiikeyFusion,StorageDevice.FlippyFlash};
+        var locations=LaunchContentLocation.AppFallbacks("apps/example");
+        int[] order={2,1,6,7,0,8};
+        Check(locations.Length==order.Length,"automatic search excludes flash");
+        for(int i=0;i<order.Length;i++)
+            Check((int)locations[i].Configuration.Device==order[i] && locations[i].Directory=="apps/example/","fallback order");
         for(int i=0;i<aliases.Length;i++){
             string path=aliases[i]+":/apps/example/default.dol";
             using(var content=Success(LaunchContent.Mount(path))){

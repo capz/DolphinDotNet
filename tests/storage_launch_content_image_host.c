@@ -13,7 +13,7 @@
  * reads use the real portable FST implementation. The backend materializes
  * that fixture's four-byte asset for host stdio, rather than emulating an EXI
  * device or a system devoptab. Physical adapter behavior is not claimed. */
-static const char *roots[]={"carda:","cardb:","sd:","dvd:","mca:","mcb:","gcloader:"};
+static const char *roots[]={"carda:","cardb:","sd:","dvd:","mca:","mcb:","gcloader:","fldrv:","wkf:","fdffs:"};
 static DndIsoFile image;
 static int image_source=-1;
 
@@ -23,7 +23,7 @@ int FAT_setAttr(const char *path,unsigned attributes) { (void)path;(void)attribu
 int dnd_gc_contiguous_extents(int device,const char *path,unsigned *extents)
 { (void)device;(void)path;(void)extents;return -ENOTSUP; }
 bool dnd_gc_mount_volume(const DndMountConfiguration *request,DndMountConfiguration *effective) {
-    assert(request->device>=0&&request->device<7&&request->device!=3&&request->device!=4&&request->device!=5);
+    assert(request->device>=0&&request->device<DND_DEVICE_COUNT&&request->device!=3&&request->device!=4&&request->device!=5);
     if(!exists(roots[request->device]))return false;
     *effective=*request;effective->partition_lba=0;effective->filesystem=1;return true;
 }
@@ -39,7 +39,7 @@ bool dnd_gc_mount_disc_image(const char *path) {
     if(entry<0||dnd_iso_file_read(&image,(unsigned)entry,0,payload,sizeof(payload))!=4){dnd_iso_file_close(&image);return false;}
     FILE *out=fopen("dvd:/payload.bin","wb");assert(out);
     assert(fwrite(payload,1,sizeof(payload),out)==sizeof(payload));assert(!fclose(out));
-    for(int i=0;i<7;i++)if(i!=3&&i!=4&&i!=5&&strncmp(path,roots[i],strlen(roots[i]))==0)image_source=i;
+    for(int i=0;i<DND_DEVICE_COUNT;i++)if(i!=3&&i!=4&&i!=5&&strncmp(path,roots[i],strlen(roots[i]))==0)image_source=i;
     assert(image_source>=0);return true;
 }
 void dnd_gc_unmount(int device) {

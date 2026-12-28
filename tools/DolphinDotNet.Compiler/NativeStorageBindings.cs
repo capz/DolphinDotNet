@@ -291,6 +291,7 @@ internal static class NativeStorageBindings
         ["Remount"]=("dnd_storage_remount","i",false),
         ["PollMounts"]=("dnd_storage_poll","",false),
         ["MountHandlerEquals"]=("dnd_storage_mount_handler_equal","oo",false),
+        ["ProbeWritable"]=("dnd_storage_probe_writable","is",false),
         ["MountConfigured"]=("dnd_storage_mount_configured","iiisliiiiliii",false),
         ["OpenMounted"]=("dnd_storage_open_mounted","ilsiii",false),
         ["SetAutoDefrag"]=("dnd_storage_auto_defrag_set","i",false),

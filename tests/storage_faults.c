@@ -70,6 +70,12 @@ int main(void) {
                                                    false);
   memset(((DndArray *)bytes)->data, 42, 71);
   assert(dnd_storage_mount(2));
+  DndString *root_dir=dnd_string_from_utf8(&heap,"");
+  write_error=EROFS; assert(dnd_storage_probe_writable(2,root_dir)==DND_MOUNT_READ_ONLY);
+  write_error=EACCES; assert(dnd_storage_probe_writable(2,root_dir)==DND_MOUNT_ACCESS_DENIED);
+  write_error=ENOSPC; assert(dnd_storage_probe_writable(2,root_dir)==DND_MOUNT_NO_SPACE);
+  close_error=EIO; assert(dnd_storage_probe_writable(2,root_dir)==DND_MOUNT_IO_ERROR);
+  assert(dnd_storage_probe_writable(2,root_dir)==DND_MOUNT_SUCCESS);
   write_error = EINTR;
   dnd_fs_write_all((DndString *)path, (DndArray *)bytes);
   assert(!dnd_exception_pending() && dnd_fs_open_handles() == 0);

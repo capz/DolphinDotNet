@@ -15,7 +15,9 @@ void dnd_storage_unmount(int device);
 void dnd_storage_shutdown(void);
 bool dnd_storage_is_mounted(int device);
 enum { DND_STORAGE_MEDIA_NONE, DND_STORAGE_MEDIA_SD, DND_STORAGE_MEDIA_SD_SP1,
-       DND_STORAGE_MEDIA_MMCE, DND_STORAGE_MEDIA_GC_LOADER };
+       DND_STORAGE_MEDIA_MMCE, DND_STORAGE_MEDIA_GC_LOADER,
+       DND_STORAGE_MEDIA_FLIPPY, DND_STORAGE_MEDIA_WKF, DND_STORAGE_MEDIA_FLIPPY_FLASH };
+enum { DND_FLIPPY=7, DND_WKF, DND_FLIPPY_FLASH, DND_DEVICE_COUNT };
 int dnd_storage_mounted_media(int device);
 /* Mount registry: session-local; native memory cards are deliberately excluded.
  * Configurations contain effective settings after a successful mount. -1 means
@@ -27,7 +29,9 @@ enum { DND_MOUNT_NEVER_MOUNTED=0, DND_MOUNT_MOUNTED=1,
 enum { DND_MOUNT_SUCCESS=0, DND_MOUNT_NO_PREVIOUS_CONFIGURATION=1,
        DND_MOUNT_MEDIA_UNAVAILABLE=2, DND_MOUNT_BUSY=3,
        DND_MOUNT_CONFIGURATION_CONFLICT=4, DND_MOUNT_UNSUPPORTED=5,
-       DND_MOUNT_INVALID_CONFIGURATION=6, DND_MOUNT_IO_ERROR=7 };
+       DND_MOUNT_INVALID_CONFIGURATION=6, DND_MOUNT_IO_ERROR=7, DND_MOUNT_READ_ONLY=8,
+       DND_MOUNT_ACCESS_DENIED=9, DND_MOUNT_NO_SPACE=10, DND_MOUNT_DIRECTORY_NOT_FOUND=11 };
+int dnd_storage_probe_writable(int device,DndString *directory);
 enum { DND_MOUNT_CHANGE_MOUNTED=1, DND_MOUNT_CHANGE_UNMOUNTED=2,
        DND_MOUNT_CHANGE_REMOVED=3, DND_MOUNT_CHANGE_HISTORY_LOST=4 };
 typedef struct {
