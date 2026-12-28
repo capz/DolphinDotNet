@@ -69,25 +69,42 @@ public static class ModelTexture
     private static void Block(ReadOnlySpan<byte> src, Span<byte> dst)
     {
         Span<Color> pixels = stackalloc Color[16];
+        // A farthest-pair fit turns orange fur grey when a block also
+        // contains black padding and white highlights. Try the distinct
+        // endpoint pairs and score the actual GX palette against every
+        // covered texel, giving extra weight to saturated accents.
+        Span<int> candidates = stackalloc int[16];
+        Span<int> weights = stackalloc int[16];
+        int count = 0;
         bool cutout = false;
-        int a = 0, b = 0, maximum = -1;
         for (int i = 0; i < 16; i++)
         {
             if (src[i*2] == 0) { cutout = true; continue; }
-            pixels[i] = new Color(src[i*2+1], src[32+i*2], src[33+i*2]);
-            // Select the most distant actual pair, including constant-color blocks.
-            for (int j = 0; j <= i; j++)
-            {
-                if (src[j*2] == 0) continue;
-                int error = pixels[i].Error(pixels[j]);
-                if (error <= maximum) continue;
-                maximum = error;
-                a = pixels[i].Packed;
-                b = pixels[j].Packed;
-            }
+            var p = new Color(src[i*2+1], src[32+i*2], src[33+i*2]);
+            pixels[i] = p;
+            int chroma = Math.Max(p.R, Math.Max(p.G,p.B)) - Math.Min(p.R, Math.Min(p.G,p.B));
+            weights[i] = 1 + chroma / 48;
+            if (!candidates[..count].Contains(p.Packed)) candidates[count++] = p.Packed;
         }
-        if (cutout ? a > b : a < b) (a,b) = (b,a);
-        if (!cutout && a == b) { if (a == 65535) b--; else a++; }
+        int a = 0, b = 0, bestScore = int.MaxValue;
+        for (int i = 0; i < count; i++)
+        for (int j = 0; j <= i; j++)
+        {
+            int x = candidates[i], y = candidates[j];
+            if (cutout ? x > y : x < y) (x,y) = (y,x);
+            if (!cutout && x == y) { if (x == 65535) y--; else x++; }
+            Color first = Color.Decode(x), last = Color.Decode(y);
+            Color left = first.Mix(last, cutout ? 4 : 5), right = last.Mix(first, 5);
+            int score = 0;
+            for (int k = 0; k < 16 && score < bestScore; k++)
+            {
+                if (src[k*2] == 0) continue;
+                Color p = pixels[k];
+                int error = Math.Min(p.Error(first), Math.Min(p.Error(last), p.Error(left)));
+                score += weights[k] * (cutout ? error : Math.Min(error, p.Error(right)));
+            }
+            if (score < bestScore) { bestScore = score; a = x; b = y; }
+        }
         BinaryPrimitives.WriteUInt16BigEndian(dst, (ushort)a);
         BinaryPrimitives.WriteUInt16BigEndian(dst[2..], (ushort)b);
         Span<Color> palette = stackalloc Color[4];

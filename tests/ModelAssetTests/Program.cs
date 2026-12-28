@@ -105,6 +105,18 @@ int textureOffset=checked((int)BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan
         !record.SequenceEqual(ModelTexture.Compress(record)))
         throw new Exception("CMPR 4x4 padding or sampler");
     var rgba=bytes.AsSpan(textureOffset+4,92).ToArray();
+    // A black gutter and a white highlight must not turn orange fur grey.
+    var accent=(byte[])rgba.Clone();
+    for(int i=0;i<16;i++){
+        accent[28+i*2]=255;
+        accent[29+i*2]=(byte)(i<4?0:255);
+        accent[60+i*2]=(byte)(i<4?0:i<14?118:255);
+        accent[61+i*2]=(byte)(i<14?0:255);
+    }
+    var block=ModelTexture.Compress(accent).AsSpan(28,8);
+    int index=block[5]>>6;
+    if(index>1||(BinaryPrimitives.ReadUInt16BigEndian(block[(index*2)..])&0xf81f)!=0xf800)
+        throw new Exception("CMPR saturated accent lost to black and white endpoints");
     rgba[28]=127;
     if(!ModelTexture.Compress(rgba).SequenceEqual(rgba))throw new Exception("Smooth alpha lost");
     rgba[28]=0;
