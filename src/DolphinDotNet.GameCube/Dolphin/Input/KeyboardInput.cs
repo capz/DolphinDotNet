@@ -71,7 +71,8 @@ public sealed class KeyboardInput
         if(key==0||elapsedMilliseconds<=0||RepeatInterval<=0)return;
         remaining[port]-=elapsedMilliseconds;
         if(remaining[port]>0)return;
-        remaining[port]=RepeatInterval;
+        // Keep the original cadence across fractional frames. Skip missed repeats after a stall.
+        remaining[port]=RepeatInterval + remaining[port] % RepeatInterval;
         Emit(port,key,previous[port],16384);
     }
     private static char Decode(int code,bool shift,bool capsLock)

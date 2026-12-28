@@ -65,6 +65,7 @@ def main(area):
             for p,host in (("SystemFirmwareSmoke","system_firmware_host.c"),
                            ("NumericSmoke","numeric_host.c"),
                            ("StringSmoke","string_host.c"),
+                           ("KeyboardInputTests","wishlist_host.c"),
                            ("WishlistSmoke","wishlist_host.c"),
                            ("ExactNumberSmoke","wishlist_host.c")):
                 generated=Path(tmp)/(p+".c")
@@ -147,6 +148,7 @@ def main(area):
                     "-Iinclude","tests/"+name+"_test.c",*sources,"-o",binary)
                 run(binary)
         test("tests/ConsoleServicesTests")
+        test("tests/KeyboardInputTests")
         build("tests/CardManagerSmoke/CardManagerSmoke.csproj")
         for p in ("StorageSmoke","AramSmoke","LibrarySmoke","DiscIdentityTests",
                   "ConnectionSmoke","InputSmoke"):
