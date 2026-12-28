@@ -329,20 +329,26 @@ static bool validate(DndModel *m, unsigned char *package, bool restoring) {
     t->levels = number(&r[3]);
     t->wrap_s = (int)number(&r[3]);
     t->wrap_t = (int)number(&r[3]);
-    t->linear = (int)number(&r[3]);
+    /* DNMD sampler word: legacy 0/1 = RGBA8, 0x0e00/01 = GX CMPR. */
+    unsigned sampler = number(&r[3]);
+    if ((sampler & ~1u) != 0 && (sampler & ~1u) != 0x0e00u)
+      return false;
+    t->linear = sampler & 1u;
+    t->format = sampler > 1 ? 14 : 6;
     t->size = number(&r[3]);
     if (t->width < 4 || t->height < 4 || t->width > 1024 || t->height > 1024 ||
         (((t->width & (t->width - 1)) || (t->height & (t->height - 1)))&&
          !(m->authored_count&&t->levels==1&&!(t->width&3)&&!(t->height&3))) ||
         t->levels < 1 || t->levels > 9 || t->wrap_s < 0 || t->wrap_s > 2 ||
-        t->wrap_t < 0 || t->wrap_t > 2 || t->linear < 0 || t->linear > 1)
+        t->wrap_t < 0 || t->wrap_t > 2)
       return false;
     unsigned size = 0;
     for (unsigned j = 0; j < t->levels; j++) {
       unsigned w = t->width >> j, h = t->height >> j;
       if (w < 4 || h < 4)
         return false;
-      size += w * h * 4;
+      size += t->format == 14 ? ((w + 7) / 8) * ((h + 7) / 8) * 32
+                              : w * h * 4;
     }
     if (size != t->size)
       return false;

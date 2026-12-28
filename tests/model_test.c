@@ -33,7 +33,7 @@ static void corrupt_cases(const char *root, const unsigned char *original,
   assert(data);
   char path[1024];
   snprintf(path, sizeof(path), "%s/sd/malformed.dndmodel", root);
-  for (int test = 0; test < 6; test++) {
+  for (int test = 0; test < 8; test++) {
     memcpy(data, original, length);
     unsigned section = test == 0   ? 0
                        : test == 1 ? 1
@@ -53,6 +53,12 @@ static void corrupt_cases(const char *root, const unsigned char *original,
       put(data + off + 84, 3); /* unknown track property */
     if (test == 4)
       put(data + off + 4, 3); /* unsupported texture dimension */
+    if (test >= 6) {
+      dir = data + 16 + 3 * 16;
+      off = dnd_model_u32(dir + 4);
+      size = dnd_model_u32(dir + 8);
+      put(data + off + 24, test == 6 ? 0x0e00 : 0x0e02); /* wrong payload/format */
+    }
     if (test == 5)
       put(dir + 4, 160); /* overlapping directory ranges */
     else
@@ -412,6 +418,10 @@ int main(int argc, char **argv) {
   static unsigned char memory[128 * 1024];
   dnd_managed_heap_init(&heap, memory, sizeof(memory));
   assert(dnd_storage_mount(2));
+  int compressed = load("sd:/cmpr.dndmodel");
+  DndTexture *cmpr = dnd_model_find(compressed, false)->texture;
+  assert(cmpr->format == 14 && cmpr->size == 32 && cmpr->width == 4);
+  assert(!dnd_model_dispose(compressed));
   int m = load("sd:/animated.dndmodel"),
       a = dnd_model_instance(m, 4 * 1024 * 1024),
       b = dnd_model_instance(m, 4 * 1024 * 1024);
