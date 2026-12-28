@@ -65,12 +65,12 @@ class WorkflowCoverageTests(unittest.TestCase):
         self.assertIn("tests/HelloGameCube",(ROOT/"tools/DolphinDotNet.Compiler.Tests/Program.cs").read_text())
     def test_gate_fails_closed_on_failed_skipped_or_cancelled(self):
         gate=job("ci-result")
-        for key in ("changes","framework-tests","debugger-protocol","ide-workflow"):
-            self.assertIn(key,gate)
-        self.assertIn("'result']!='success'",gate)
-        self.assertIn("expected='success' if value=='true' else 'skipped'",gate)
-        self.assertIn("if result!=expected",gate)
-    def test_selection_job_always_runs_regressions(self):
+        self.assertIn("if: always()",gate)
+        self.assertIn("needs: ide-workflow",gate)
+        self.assertIn("WINDOWS_RESULT: ${{ needs.ide-workflow.result }}",gate)
+        self.assertIn("if ($env:WINDOWS_RESULT -ne 'success')",gate)
+        self.assertIn("throw ",gate)
+    def test_selection_job_includes_regressions(self):
         section=job("changes")
         self.assertIn("test_ci_changes.py",section)
         self.assertIn("test_ci_workflow.py",section)
@@ -116,9 +116,13 @@ class WorkflowCoverageTests(unittest.TestCase):
         self.assertNotIn("id-token: write",job("verify",PREVIEW))
         self.assertIn("actions/download-artifact@v4",publish)
 
-    def test_host_runners_use_macos_intel_and_windows(self):
-        self.assertNotIn("ubuntu",WORKFLOW.lower())
-        self.assertNotIn("macos-latest",WORKFLOW+PREVIEW)
-        self.assertIn("os: [windows-latest, macos-15-intel]",WORKFLOW)
+    def test_only_windows_jobs_can_run_during_macos_pause(self):
+        self.assertRegex(job("changes"),r"(?m)^    if: false$")
+        for name in ("framework-tests","debugger-protocol"):
+            self.assertIn("needs: changes",job(name))
+            self.assertIn("if: needs.changes.outputs.",job(name))
+        self.assertNotIn("needs:",job("ide-workflow"))
+        for name in ("ide-workflow","ci-result"):
+            self.assertIn("runs-on: windows-latest",job(name))
         self.assertNotIn("DndBuildBackend=Docker",WORKFLOW)
 if __name__=="__main__":unittest.main()
