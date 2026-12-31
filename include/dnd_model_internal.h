@@ -20,6 +20,8 @@ typedef struct {
   const unsigned char *data, *index;
   /* Validated once while publishing/restoring immutable package geometry. */
   bool uniform_color, unit_normals; /* unit_normals also permits zero normals. */
+  unsigned char stride; /* 16, 24, 32 or 80 */
+  bool small_indices;
   float color[4];
 } DndMesh;
 typedef struct {
@@ -35,7 +37,7 @@ typedef struct {
 typedef struct {
   float color[4], cutoff;
   int texture, mode, two;
-  int secondary, combiner; /* DNMD v2: 0=original, 1=multiply, 2=add */
+  int secondary, combiner; /* DNDM v3: 0=original, 1=multiply, 2=add */
 } DndMaterial;
 typedef struct {
   unsigned width, height, levels, size;
@@ -98,6 +100,41 @@ extern DndInstance *dnd_instances[DND_INSTANCE_SLOTS];
 extern bool dnd_model_frame_active;
 unsigned dnd_model_u32(const unsigned char *p);
 float dnd_model_f32(const unsigned char *p);
+/* DNDM v3 stores big-endian attributes in place. */
+static inline unsigned dnd_mesh_u16(const unsigned char *p) {
+  return ((unsigned)p[0] << 8) | p[1];
+}
+static inline unsigned dnd_mesh_index(const DndMesh *m,unsigned i) {
+  return m->small_indices ? dnd_mesh_u16(m->index+2*i) : dnd_model_u32(m->index+4*i);
+}
+static inline const unsigned char *dnd_mesh_vertex(const DndMesh *m,unsigned i) {
+  return m->data + i*m->stride;
+}
+static inline void dnd_mesh_pose(const DndMesh *m,const unsigned char *p,float out[6]) {
+  if (m->stride == 16) {
+    for (int c=0;c<3;c++) out[c]=(short)dnd_mesh_u16(p+2*c)*.001f;
+    out[3]=0;out[4]=1;out[5]=0;
+  } else {
+    for (int c=0;c<3;c++) out[c]=dnd_model_f32(p+4*c);
+    for (int c=0;c<3;c++) out[c+3]=(m->stride==24 || m->stride==32)
+      ? (signed char)p[12+c]/127.f : dnd_model_f32(p+12+4*c);
+  }
+}
+static inline float dnd_mesh_uv(const DndMesh *m,const unsigned char *p,int c) {
+  if (m->stride==80) return dnd_model_f32(p+24+4*c);
+  return dnd_mesh_u16(p+(m->stride==16?8:16)+2*c)/65535.f;
+}
+static inline float dnd_mesh_color(const DndMesh *m,const unsigned char *p,int c) {
+  if (m->stride==80) return dnd_model_f32(p+32+4*c);
+  return p[(m->stride==16?12:20)+c]/255.f;
+}
+static inline unsigned dnd_mesh_joint(const DndMesh *m,const unsigned char *p,int j) {
+  return m->stride==32 ? p[24+j] : dnd_model_u32(p+48+4*j);
+}
+static inline float dnd_mesh_weight(const DndMesh *m,const unsigned char *p,int j) {
+  return m->stride==32 ? p[28+j]/255.f : dnd_model_f32(p+64+4*j);
+}
+
 unsigned dnd_model_hash(const void *p, unsigned length);
 void *dnd_model_alloc(unsigned size, unsigned *used, unsigned budget);
 void dnd_model_free(void *p, unsigned *used);

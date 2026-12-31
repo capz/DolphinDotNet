@@ -18,8 +18,8 @@ static class StudioBakeTests
         {File.WriteAllText(input,root.ToJsonString());ModelConverter.Convert(input,file+suffix,new(){BakeNeutralStudio=true,TextureLimit=4});return File.ReadAllBytes(file+suffix);}
         void Pixel(byte[] b,int r,int g,int blue,int alpha=89)
         {
-            int material=I(b,52)+4+32,at=I(b,68)+4+28;
-            if(I(b,4)!=1||I(b,material+20)!=6||I(b,material+16)!=0)throw new Exception("Studio output must be unlit BLEND v1.");
+            int material=I(b,52)+4+40,at=I(b,68)+4+28;
+            if(I(b,4)!=3||I(b,material+20)!=6||I(b,material+16)!=0)throw new Exception("Studio output must be unlit BLEND v3.");
             if(Math.Abs(b[at+1]-r)>1||Math.Abs(b[at+32]-g)>1||Math.Abs(b[at+33]-blue)>1||Math.Abs(b[at]-alpha)>1)
                 throw new Exception($"Studio numeric pixel: got {b[at+1]},{b[at+32]},{b[at+33]},{b[at]}; expected {r},{g},{blue},{alpha}.");
         }

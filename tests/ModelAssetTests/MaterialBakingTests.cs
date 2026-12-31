@@ -37,7 +37,7 @@ internal static class MaterialBakingTests
             File.WriteAllText(input, root.ToJsonString());
             ModelConverter.Convert(input, output, new() { ApproximateMaterials = true });
             byte[] data = File.ReadAllBytes(output);
-            int mesh = I(data, 36) + 4, record = I(data, 52) + 4 + I(data, mesh + 8) * 32;
+            int mesh = I(data, 36) + 4, record = I(data, 52) + 4 + I(data, mesh + 8) * 40;
             int textureIndex = I(data, record + 16), texture = I(data, 68) + 4;
             for (int i = 0; i < textureIndex; i++) texture += 28 + I(data, texture + 24);
             int pixels = texture + 28;
@@ -48,9 +48,11 @@ internal static class MaterialBakingTests
             int[] actual = [data[pixels + 1], data[pixels + 32], data[pixels + 33], data[pixels]];
             if (actual.Where((value, i) => Math.Abs(value - expected[i]) > 1).Any())
                 throw new Exception($"Secondary-only {contribution} color/alpha was lost: {string.Join(",", actual)}.");
-            int uv = mesh + 44 + 24;
-            if (Math.Abs(F(data, uv) - .25f) > 1e-5 || Math.Abs(F(data, uv + 4) - .5f) > 1e-5 ||
-                Math.Abs(F(data, uv + 80) - .25f) > 1e-5 || Math.Abs(F(data, uv + 84) - 1f) > 1e-5)
+            int stride=I(data,mesh+44),uv=mesh+60+(stride==80?24:stride==16?8:16);
+            int step=stride==80?4:2;
+            float Read(int offset)=>stride==80?F(data,offset):BinaryPrimitives.ReadUInt16BigEndian(data.AsSpan(offset))/65535f;
+            if (Math.Abs(Read(uv) - .25f) > 1e-5 || Math.Abs(Read(uv+step) - .5f) > 1e-5 ||
+                Math.Abs(Read(uv+stride) - .25f) > 1e-5 || Math.Abs(Read(uv+stride+step) - 1f) > 1e-5)
                 throw new Exception("Secondary-only UV1 rotation/scale/offset was not retained.");
             // Missing the selected UV stream must fail, even without a base map.
             attributes.Remove("TEXCOORD_1");

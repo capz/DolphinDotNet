@@ -1,22 +1,25 @@
 # Indexed model submission
 
-Meshes with uniform vertex color can bind their resident DNMD position,
-normal and UV arrays directly to GX using the package's 80-byte vertex stride.
-The index loop sends 16-bit references rather than decoding, shading, packing
-and emitting full attributes for every triangle corner. Skinned models bind
+GX reads DNDM v3 attributes directly at their stored stride. Compact static
+geometry uses millimetres or float positions. For lit 24-byte vertices the
+normal matrix compensates for GX decoding signed bytes with six fractional bits
+by multiplying the matrix scale by 64/127. A texture matrix maps unsigned UVs
+to the unit interval. The 80-byte float layout uses a separate vertex format.
+Each triangle corner uses a 16-bit reference per indexed attribute. Skinned models bind
 the already evaluated native position/normal pairs at a 24-byte stride, keeping
-UVs in the immutable package. Pose buffers are flushed after evaluation, before
-any render pass; their allocation and instance lifetime remain unchanged.
-No expanded geometry
-allocation or per-frame allocation is introduced. The existing material/TEV,
+UVs in the immutable package. The renderer flushes pose buffers after evaluation,
+before any render pass. It reuses existing buffers without expanding geometry
+or allocating memory per frame. The existing material/TEV,
 texture, alpha/depth, determinant-aware culling and submesh sorting remain active.
 
-Eligibility is conservative: at most 65,536 vertices, one uniform color
-within [0,1], no animated material channels and no custom scene options. Lit
-static meshes additionally need unit (or zero, ambient-only) source normals;
-evaluated skin normals are already normalized by the pose evaluator. All lit
-meshes need an orthogonal uniform-scale
-modelview transform. Other cases retain the direct renderer. These conditions
+Eligibility requires at most 65,536 vertices, no animated material channels
+and no custom scene options. Uniform colors use the channel register. Compact
+meshes with varying colors use an indexed RGBA8 array when material color is
+white. Lit static meshes need explicit unit normals within the quantization
+tolerance, or zero normals for ambient-only lighting. The 16-byte implicit
+normal layout uses direct submission for lighting. The pose evaluator normalizes
+skinned normals. All lit meshes need an orthogonal modelview transform with
+uniform scale. Other cases retain the direct renderer. These conditions
 are checked per mesh/transform, so unsupported geometry is never omitted.
 Uniform color and normal-length metadata is computed during package validation
 and rebuilt on restore. Native budget accounting includes the small per-mesh
@@ -29,7 +32,7 @@ lighting. The inverse-transpose normal matrix has its common scale removed
 once per draw, including mirrored transforms. Alpha is independent of lighting.
 GX's 8-bit lighting can differ slightly from CPU floating-point shading; this
 path is not advertised as pixel-identical. Explicit scene lighting, animated
-channels, nonuniform colors/scales, shears and other non-unit normals use the existing
+channels, unsupported colors, nonuniform lit transforms and other non-unit normals use the existing
 path. Full managed material overrides also retain their existing implementation.
 
 The native diagnostic API `dnd_model_indexed_path(-1)` queries the enabled mode;

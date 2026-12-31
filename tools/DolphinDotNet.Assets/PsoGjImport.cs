@@ -302,7 +302,7 @@ internal sealed class PsoGjImport
 
     private byte[] Build()
     {
-        using var n=new BigWriter();using var m=new BigWriter();
+        using var n=new BigWriter();using var geometry=new BigWriter();
         using var mat=new BigWriter();using var tex=new BigWriter();
         using var skins=new BigWriter();using var clips=new BigWriter();
         n.I(nodes.Count);
@@ -313,11 +313,12 @@ internal sealed class PsoGjImport
             n.Floats([node.Rotation.X,node.Rotation.Y,node.Rotation.Z,node.Rotation.W]);
             n.Floats([node.Scale.X,node.Scale.Y,node.Scale.Z]);
         }
-        m.I(meshes.Count);
+        geometry.I(meshes.Count);
         foreach(var mesh in meshes)
         {
             if(mesh.Vertices.Count>1_000_000||mesh.Indices.Count>3_000_000)
                 throw new InvalidDataException("PSO mesh exceeds runtime limits.");
+            using var m=new BigWriter();
             m.I(mesh.Node);m.I(-1);m.I(0);m.I(mesh.Vertices.Count);m.I(mesh.Indices.Count);
             for(int i=0;i<3;i++)m.F(mesh.Vertices.Min(v=>i==0?v.Position.X:i==1?v.Position.Y:v.Position.Z));
             for(int i=0;i<3;i++)m.F(mesh.Vertices.Max(v=>i==0?v.Position.X:i==1?v.Position.Y:v.Position.Z));
@@ -329,9 +330,10 @@ internal sealed class PsoGjImport
                 for(int j=0;j<4;j++)m.F(0);
             }
             foreach(int index in mesh.Indices)m.I(index);
+            CompactGeometry.Write(geometry,m.Data);
         }
-        mat.I(1);mat.Floats([1,1,1,1]);mat.I(-1);mat.I(0);mat.F(.5f);mat.I(0);
+        mat.I(1);mat.Floats([1,1,1,1]);mat.I(-1);mat.I(0);mat.F(.5f);mat.I(0);mat.I(-1);mat.I(0);
         tex.I(0);skins.I(0);clips.I(0);
-        return Package.Write([n.Data,m.Data,mat.Data,tex.Data,skins.Data,clips.Data]);
+        return Package.Write([n.Data,geometry.Data,mat.Data,tex.Data,skins.Data,clips.Data]);
     }
 }

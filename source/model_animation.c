@@ -209,17 +209,16 @@ static bool skin_joint(DndInstance *in, unsigned mesh_index, unsigned j) {
   return dnd_model_inverse(normal[j], palette[j]);
 }
 static void skin_vertex(DndInstance *in, unsigned mesh_index, unsigned vertex) {
-  const unsigned char *src = in->model->mesh[mesh_index].data + vertex * 80;
+  const DndMesh *mesh=&in->model->mesh[mesh_index];
+  const unsigned char *src = dnd_mesh_vertex(mesh,vertex);
   float (*palette)[16] = (float (*)[16])in->workspace;
   float (*normal)[16] = (float (*)[16])(in->workspace + in->palette_joints * 16);
-  float pos[3], n[3], out[6] = {0};
-  for (int j = 0; j < 3; j++) {
-    pos[j] = dnd_model_f32(src + j * 4);
-    n[j] = dnd_model_f32(src + 12 + j * 4);
-  }
+  float pose[6], out[6] = {0};
+  dnd_mesh_pose(mesh,src,pose);
+  const float *pos=pose, *n=pose+3;
   for (int j = 0; j < 4; j++) {
-    unsigned bone = dnd_model_u32(src + 48 + j * 4);
-    float weight = dnd_model_f32(src + 64 + j * 4);
+    unsigned bone = dnd_mesh_joint(mesh,src,j);
+    float weight = dnd_mesh_weight(mesh,src,j);
     for (int r = 0; r < 3; r++) {
       out[r] += weight *
           (palette[bone][r] * pos[0] + palette[bone][4 + r] * pos[1] +
@@ -639,9 +638,7 @@ int dnd_model_vertex(int token, int mesh, int vertex, float out[6]) {
       return -1;
     memcpy(out, in->vertices[mesh] + (unsigned)vertex * 6, 24);
   } else {
-    const unsigned char *p = m->data + (unsigned)vertex * 80;
-    for (int j = 0; j < 6; j++)
-      out[j] = dnd_model_f32(p + j * 4);
+    dnd_mesh_pose(m,dnd_mesh_vertex(m,(unsigned)vertex),out);
   }
   return 0;
 }

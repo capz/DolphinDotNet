@@ -427,6 +427,7 @@ static int fz_material(FzImport *ctx, PsoReader model, unsigned shape,
   number(out, mode);
   scalar(out, (mode & 1) ? (1.f / 255) : 0);
   number(out, (flags & 2) != 0);
+  import_simple_material(out);
   return (int)ctx->materials++;
 }
 
@@ -706,8 +707,9 @@ static int fz_display(FzImport *ctx, PsoReader model, unsigned offset,
   number(out, indices.size / 4);
   floats(out, low, 3);
   floats(out, high, 3);
+  import_vertices(out);
   bytes(out, vertices.data, vertices.size);
-  bytes(out, indices.data, indices.size);
+  import_indices(out,count,&indices);
   ctx->meshes++;
   ok = !ctx->memory.failed;
 done:

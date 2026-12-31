@@ -7,7 +7,7 @@ across the entire chain. Use the original import mode for numeric maps.
 The public `DolphinDotNet.Imaging.ModelTexture.Compress` also accepts one
 complete big-endian texture record for offline packers.
 
-DNMD v1/v2 keep their 28-byte descriptors. The sixth word holds filter bit 0
+DNDM v3 uses 28-byte texture descriptors. The sixth word holds filter bit 0
 and an optional GX format in bits 8–15. Only 0 (legacy RGBA8) and 14 (CMPR)
 are valid and all other bits must be zero. Every CMPR level occupies
 `ceil(width/8) * ceil(height/8) * 32` bytes, including the 4×4 tail.

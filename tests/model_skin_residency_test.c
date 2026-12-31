@@ -68,8 +68,8 @@ static void fixture_init(Fixture *f, unsigned joints, unsigned vertices) {
       for (unsigned k = 0; k < 4; k++) put(p+48+k*4, (v+k)%count);
       put_float(p+64, .6f); put_float(p+68, .4f);
     }
-    f->meshes[s*2] = (DndMesh){.node=0,.skin=(int)s,.vertices=n,.data=f->source[s]};
-    f->meshes[s*2+1] = (DndMesh){.node=0,.skin=-1,.vertices=1};
+    f->meshes[s*2] = (DndMesh){.stride=80,.node=0,.skin=(int)s,.vertices=n,.data=f->source[s]};
+    f->meshes[s*2+1] = (DndMesh){.stride=80,.node=0,.skin=-1,.vertices=1};
   }
   f->model = (DndModel){.token=901,.refs=1,.ready=true,.nodes=joints,
     .meshes=4,.skins=2,.materials=1,.node=f->nodes,.mesh=f->meshes,

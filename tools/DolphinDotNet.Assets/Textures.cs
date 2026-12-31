@@ -66,6 +66,7 @@ internal sealed partial class GltfImport
         }
         if(color.Length!=4||color.Any(x=>x<0||x>1)||cutoff<0||cutoff>1)throw new InvalidDataException("Material range.");int packed=texture<0?-1:textureRemap[texture];if(bakedMaterials.TryGetValue(sourceMaterialIndex,out int baked)){packed=baked;color=[1,1,1,1];}if(gxMaterials.TryGetValue(sourceMaterialIndex,out var gx))packed=gx.primary;
         w.Floats(color);w.I(packed);w.I(mode);w.F(cutoff);w.I(two?1:0);
-        if(options.CompileGxMaterials){w.I(gxMaterials.TryGetValue(sourceMaterialIndex,out gx)?gx.secondary:-1);w.I(gxMaterials.TryGetValue(sourceMaterialIndex,out gx)?gx.combiner:0);}
+        w.I(gxMaterials.TryGetValue(sourceMaterialIndex,out gx)?gx.secondary:-1);
+        w.I(gxMaterials.TryGetValue(sourceMaterialIndex,out gx)?gx.combiner:0);
     }
 }

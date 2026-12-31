@@ -63,8 +63,8 @@ PSO GJ/XJ baking is rejected. Prefer glTF/GLB for the clearest material contract
 
 Each active mesh primitive receives a square baked texture, with four texels of
 edge dilation. Identical final texture/material records may be deduplicated.
-Output is ordinary DNMD v1 with white, unlit materials: runtime diffuse lighting
-and vertex color must not multiply the already baked result a second time.
+DNDM v3 output uses white, unlit materials to avoid applying diffuse lighting
+and vertex color twice.
 Original MASK/BLEND mode, alpha cutoff and double-sided setting are retained.
 The package is loadable through existing native and managed APIs, including ARAM
 unload/restore. Dependency hashes remain in `.deps.json`. A `.studio.json` sidecar

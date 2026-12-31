@@ -325,8 +325,9 @@ static int gc_mesh(GcImport *c, ImportBuffer *v, ImportBuffer *ix, GcSkin *skin,
   number(out, ix->size / 4);
   floats(out, low, 3);
   floats(out, high, 3);
+  import_vertices(out);
   bytes(out, v->data, v->size);
-  bytes(out, ix->data, ix->size);
+  import_indices(out,count,ix);
   number(&c->section[4], skin->count);
   for (unsigned i = 0; i < skin->count; i++) {
     number(&c->section[4], skin->node[i]);

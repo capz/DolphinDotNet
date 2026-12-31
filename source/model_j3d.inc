@@ -640,6 +640,7 @@ static int j3d_materials(J3dImport *c) {
     number(&c->gc.section[2], mode);
     scalar(&c->gc.section[2], cutoff);
     number(&c->gc.section[2], cull == 0);
+    import_simple_material(&c->gc.section[2]);
     c->gc.materials++;
   }
   return !c->gc.memory.failed;

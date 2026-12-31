@@ -282,6 +282,7 @@ static int re4_geometry(Re4Import *c) {
     number(&c->gc.section[2], mode);
     scalar(&c->gc.section[2], (ref + (ref ? 1.0f : 0.0f)) / 255);
     number(&c->gc.section[2], 0);
+    import_simple_material(&c->gc.section[2]);
     unsigned material = c->gc.materials++;
     ImportBuffer vertices = {0}, indices = {0};
     vertices.memory = indices.memory = &c->gc.memory;

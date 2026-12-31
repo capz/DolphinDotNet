@@ -181,6 +181,30 @@ static void number(ImportBuffer *b, unsigned value) {
   put32(p, value);
   bytes(b, p, 4);
 }
+/* Live source import keeps float attributes and emits the same aligned
+ * v3 layout as the offline converter's full-precision format. */
+static void import_vertices(ImportBuffer *out) {
+  static const unsigned char padding[32] = {0};
+  number(out,80);
+  unsigned pad=(32-(out->size&31))&31;
+  if(pad)bytes(out,padding,pad);
+}
+static void import_index(ImportBuffer *out,unsigned count,unsigned value) {
+  if(value>=count){out->memory->failed=1;return;}
+  if(count>65536)number(out,value);
+  else {
+    unsigned char encoded[2]={(unsigned char)(value>>8),(unsigned char)value};
+    bytes(out,encoded,2);
+  }
+}
+static void import_indices(ImportBuffer *out,unsigned count,const ImportBuffer *indices) {
+  for(unsigned i=0;i<indices->size;i+=4)
+    import_index(out,count,dnd_model_u32(indices->data+i));
+}
+static void import_simple_material(ImportBuffer *out) {
+  number(out,UINT_MAX); /* no secondary texture */
+  number(out,0);        /* no combiner */
+}
 static void scalar(ImportBuffer *b, float value) {
   unsigned word;
   if (!isfinite(value)) {
@@ -410,6 +434,7 @@ static int import_glb(const char *path, int budget, int approximate,
   number(&sections[2], 0);
   scalar(&sections[2], .5f);
   number(&sections[2], 0);
+  import_simple_material(&sections[2]);
   for (size_t i = 0; i < data->materials_count; i++) {
     cgltf_material *m = &data->materials[i];
     cgltf_texture_view tx = m->pbr_metallic_roughness.base_color_texture;
@@ -433,6 +458,7 @@ static int import_glb(const char *path, int budget, int approximate,
                              (m->alpha_mode == cgltf_alpha_mode_blend ? 4u : 0u));
     scalar(&sections[2], m->alpha_cutoff);
     number(&sections[2], m->double_sided ? 1 : 0);
+    import_simple_material(&sections[2]);
   }
   number(&sections[3], (unsigned)data->textures_count);
   image_memory = &mem;
@@ -624,6 +650,7 @@ static int import_glb(const char *path, int budget, int approximate,
         }
       floats(&sections[1], low, 3);
       floats(&sections[1], high, 3);
+      import_vertices(&sections[1]);
       for (unsigned v = 0; v < nv; v++) {
         for (unsigned c = 0; c < 3; c++)
           scalar(&sections[1], component(&mem, pos, v, c));
@@ -651,7 +678,7 @@ static int import_glb(const char *path, int budget, int approximate,
                  weights ? component(&mem, weights, v, c) / sum : 0);
       }
       for (unsigned k = 0; k < count; k++)
-        number(&sections[1], vertex_index(&mem, p, k, nv));
+        import_index(&sections[1],nv,vertex_index(&mem,p,k,nv));
       imp_free(&mem, generated);
       if (mem.failed)
         goto done;
@@ -729,7 +756,7 @@ static int import_glb(const char *path, int budget, int approximate,
     if (!package)
       goto done;
     put32(package, 0x444e444d);
-    put32(package + 4, 1);
+    put32(package + 4, 3);
     put32(package + 8, total);
     put32(package + 12, 6);
     for (unsigned i = 0; i < 6; i++) {
@@ -1025,7 +1052,7 @@ static int scene_publish_authored(ImportMemory *m,ImportBuffer section[6],int bu
   if (!package)
     return 0;
   put32(package, 0x444e444d);
-  put32(package + 4, 1);
+  put32(package + 4, 3);
   put32(package + 8, total);
   put32(package + 12, 6);
   for (unsigned i = 0; i < 6; i++) {
@@ -1120,6 +1147,7 @@ static int import_scene(const char *path, int fbx, float sample_rate,
   number(&section[2], 0);
   scalar(&section[2], .5f);
   number(&section[2], 0);
+  import_simple_material(&section[2]);
   for (size_t i = 0; i < scene->materials.count; i++) {
     ufbx_material *m = scene->materials.data[i];
     if (!scene_material(m, approximate))
@@ -1180,6 +1208,7 @@ static int import_scene(const char *path, int fbx, float sample_rate,
                             (opacity < 1 ? 4u : 0u));
     scalar(&section[2], .5f);
     number(&section[2], m->features.double_sided.enabled ? 1 : 0);
+    import_simple_material(&section[2]);
   }
   number(&section[3], num_textures);
   for (unsigned i = 0; i < num_textures; i++)
@@ -1244,6 +1273,7 @@ static int import_scene(const char *path, int fbx, float sample_rate,
             high[3] = {-INFINITY, -INFINITY, -INFINITY};
       for (unsigned i = 0; i < 6; i++)
         scalar(&section[1], 0);
+      import_vertices(&section[1]);
       if (skin) {
         number(&section[4], (unsigned)skin->clusters.count);
         for (size_t j = 0; j < skin->clusters.count; j++) {
@@ -1332,7 +1362,7 @@ static int import_scene(const char *path, int fbx, float sample_rate,
         put32(section[1].data + bounds_at + 12 + c * 4, word);
       }
       for (unsigned v = 0; v < vertices; v++)
-        number(&section[1], v);
+        import_index(&section[1],vertices,v);
     }
     imp_free(&ctx.memory, triangles);
     triangles = NULL;
@@ -1853,8 +1883,9 @@ static int pso_group(PsoImport *ctx, unsigned node, unsigned group,
   number(&ctx->section[1], indices.size / 4);
   floats(&ctx->section[1], low, 3);
   floats(&ctx->section[1], high, 3);
+  import_vertices(&ctx->section[1]);
   bytes(&ctx->section[1], vertices.data, vertices.size);
-  bytes(&ctx->section[1], indices.data, indices.size);
+  import_indices(&ctx->section[1],count,&indices);
   imp_free(&ctx->memory, vertices.data);
   imp_free(&ctx->memory, indices.data);
   return !ctx->memory.failed;
@@ -2161,6 +2192,7 @@ static int import_pso(const char *path, const char *archive_path,
     number(&ctx.section[2], 0);
     scalar(&ctx.section[2], .5f);
     number(&ctx.section[2], 0);
+    import_simple_material(&ctx.section[2]);
   }
   number(&ctx.section[3], ctx.texture_count);
   for (unsigned i = 0; i < ctx.texture_count; i++) {
@@ -2219,7 +2251,7 @@ static int import_pso(const char *path, const char *archive_path,
     if (!package)
       goto done;
     put32(package, 0x444e444d);
-    put32(package + 4, 1);
+    put32(package + 4, 3);
     put32(package + 8, total);
     put32(package + 12, 6);
     for (unsigned i = 0; i < 6; i++) {

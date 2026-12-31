@@ -28,10 +28,10 @@ The implementation is not a full glTF PBR renderer or physically based bake.
   and TEV combination use bounded, saturating 8-bit GX arithmetic, not HDR or
   linear-light PBR. Source-dependent energy conservation is not promised.
 
-## Backward-compatible package extension
+## DNDM v3 material records
 
-DNMD v2 keeps the 160-byte header and six section descriptors/hashes. Only the
-material record extends from 32 to 40 big-endian bytes:
+The 160-byte header contains six section descriptors and checksums. Each
+material occupies 40 bytes in big-endian order.
 
 | Offset | Field |
 | --- | --- |
@@ -46,10 +46,8 @@ material record extends from 32 to 40 big-endian bytes:
 Combiner zero requires secondary -1; nonzero requires a valid secondary index.
 Unknown versions/combiners, bad references, inconsistent records and truncated
 sections fail before model publication. No managed resource tokens are stored in
-packages. Native source importers and ordinary offline conversion retain v1.
-ARAM unload/restore preserves the versioned records through the existing model
-package path. Old SDKs intentionally reject v2; use a current runtime with the
-new converter flag.
+packages. Native source importers and offline conversion both write these
+records. ARAM unload and restore preserve them alongside the geometry.
 
 Imported rendering binds authored texture/sampler state and reuses the shared
 TEV binder with a bounded three-stage program. A per-draw RGB effect supersedes
@@ -78,10 +76,10 @@ transparent surfaces remain outside this API.
 
 ## Validation and remaining work
 
-Desktop fixtures check v1/v2 output, material references, factor-scaled texture
+Desktop fixtures check v3 output, material references, factor-scaled texture
 pixels, AO red/strength mapping, alpha retention, combined contributions and
-invalid UV/texture/factor data. Native tests validate v2 parsing and rejection;
-AOT smoke exercises v2 ARAM restore and the batch binding. The recording GX test
+invalid UV/texture/factor data. Native tests check valid and malformed v3 packages.
+The AOT smoke test covers v3 ARAM restore and the batch binding. The recording GX test
 checks second-texture stage selection, final base-alpha selection, per-draw
 override precedence, opaque-first/global submesh order, stable ties, zero draw-time
 allocation and whole-batch rejection before submission.
