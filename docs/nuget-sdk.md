@@ -12,7 +12,7 @@ Docker, or devkitPPC. No repository checkout is required by consumers.
 ## Start a project
 
 ```sh
-dotnet new install DolphinDotNet.Templates::0.1.0-preview.1
+dotnet new install DolphinDotNet.Templates::0.2.0
 dotnet new gamecube-game -n MyGame
 cd MyGame
 dotnet build -c Release
@@ -22,15 +22,15 @@ dotnet run -c Release --no-build --launch-profile 'Dolphin Play'
 `gamecube` is the minimal game entry point; `gamecube-game` provides the same
 ready-to-run frame loop. `gamecube-lib` creates a managed library with native
 compilation disabled by its `OutputType=Library`. Reference libraries normally
-using `ProjectReference` or `PackageReference`. To use another preview, install
+using `ProjectReference` or `PackageReference`. To use another release, install
 that template package version; the generated SDK and GameCube versions match it.
 Existing projects can upgrade both references explicitly:
 
 ```xml
-<Project Sdk="DolphinDotNet.Sdk/0.1.0-preview.1">
+<Project Sdk="DolphinDotNet.Sdk/0.2.0">
   <PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="DolphinDotNet.GameCube" Version="0.1.0-preview.1" />
+    <PackageReference Include="DolphinDotNet.GameCube" Version="0.2.0" />
   </ItemGroup>
 </Project>
 ```
@@ -58,7 +58,7 @@ For local packages, add an absolute local feed to `NuGet.Config` in the project
 parent **before** creating/evaluating the SDK project. Keep nuget.org available
 for framework dependencies. The NuGet MSBuild SDK resolver reads these sources.
 Alternatively pin `msbuild-sdks.DolphinDotNet.Sdk` in `global.json` and use an
-unversioned SDK name. `eng/pack.py --version 0.1.0-preview.2` creates all four
+unversioned SDK name. `eng/pack.py --version 0.3.0` creates all four
 packages in `out/packages`; it never uploads them. It rewrites template versions
 in temporary staging, preserving the checkout. Pack with the .NET 8 or .NET 11 SDK.
 

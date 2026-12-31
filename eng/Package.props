@@ -1,6 +1,6 @@
 <Project>
   <PropertyGroup>
-    <Version Condition="'$(Version)' == ''">0.1.0-preview.1</Version>
+    <Version Condition="'$(Version)' == ''">0.2.0</Version>
     <Authors>DolphinDotNet contributors</Authors>
     <Description>Closed-world AOT development framework for Nintendo GameCube.</Description>
     <PackageProjectUrl>https://github.com/capz/DolphinDotNet</PackageProjectUrl>

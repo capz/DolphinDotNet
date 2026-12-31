@@ -1,4 +1,4 @@
-name: NuGet preview
+name: NuGet release
 on:
   push:
     branches: [main]
@@ -19,7 +19,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish tested preview packages to NuGet from main
+        description: Publish tested packages to NuGet from main
         type: boolean
         default: false
 permissions:
@@ -32,11 +32,15 @@ jobs:
       version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
       - id: version
-        run: echo "version=0.1.0-preview.${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
+        run: |
+          version=$(python3 eng/release_version.py)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - run: python3 eng/pack.py --include-tools --version '${{ steps.version.outputs.version }}'
       - run: dotnet run --project tests/CardRecordStoreTests -c Release
       - run: dotnet build tests/CardRecordStoreSmoke -c Release
@@ -109,7 +113,7 @@ jobs:
         uses: NuGet/login@v1
         with:
           user: ${{ vars.NUGET_USER }}
-      - name: Publish verified preview packages
+      - name: Publish verified packages
         env:
           NUGET_API_KEY: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
         run: |
