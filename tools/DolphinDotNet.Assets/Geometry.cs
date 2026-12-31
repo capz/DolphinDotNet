@@ -17,11 +17,10 @@ internal sealed partial class GltfImport
         var primitives=new List<byte[]>();var meshList=Items("meshes");foreach(int i in active.Order())if(ns[i].TryGetProperty("mesh",out var mid)){int mesh=mid.GetInt32();if((uint)mesh>=meshList.Length)throw new InvalidDataException("Mesh reference.");if(meshList[mesh].TryGetProperty("weights",out _)||ns[i].TryGetProperty("weights",out _))throw new InvalidDataException("Morph weights unsupported.");foreach(var prim in Array(meshList[mesh],"primitives"))primitives.Add(Primitive(prim,i,Int(ns[i],"skin",-1),jointCounts,mats));}
         if(primitives.Count==0||primitives.Count>4096)throw new InvalidDataException("Model requires 1..4096 primitives.");meshes.I(primitives.Count);foreach(var p in primitives)
         {
-            if(options.CompactGeometry)CompactGeometry.Write(meshes,p);
-            else meshes.Bytes(p);
+            CompactGeometry.Write(meshes,p);
         }
         WriteClips(clips,ns);
-        return Package.Write([nodes.Data,meshes.Data,materials.Data,textures.Data,skins.Data,clips.Data], options.CompactGeometry ? 3u : options.CompileGxMaterials ? 2u : 1u);
+        return Package.Write([nodes.Data,meshes.Data,materials.Data,textures.Data,skins.Data,clips.Data]);
     }
     // glTF mode 5/6 winding follows triangle strips/fans; skip degenerate triangles.
     private static int[] Triangulate(int[] source,int mode)

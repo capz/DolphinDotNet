@@ -87,9 +87,10 @@ internal static class ModelCompatibilityTests
             int primitive=meshSection+4;
             int vertexCount=checked((int)BinaryPrimitives.ReadUInt32BigEndian(package.AsSpan(primitive+12,4)));
             int triangleIndexCount=checked((int)BinaryPrimitives.ReadUInt32BigEndian(package.AsSpan(primitive+16,4)));
-            int start=primitive+44+80*vertexCount;
+            int stride=BinaryPrimitives.ReadInt32BigEndian(package.AsSpan(primitive+44));
+            int start=meshSection+64+stride*vertexCount;
             var actual=Enumerable.Range(0,triangleIndexCount)
-                .Select(i=>checked((int)BinaryPrimitives.ReadUInt32BigEndian(package.AsSpan(start+i*4,4)))).ToArray();
+                .Select(i=>checked((int)BinaryPrimitives.ReadUInt16BigEndian(package.AsSpan(start+i*2,2)))).ToArray();
             int[] expected=expectedIndices ?? (mode switch
             {
                 5=>[0,1,2,2,1,3],
@@ -147,11 +148,12 @@ internal static class ModelCompatibilityTests
             File.WriteAllText(input, root.ToJsonString());
             ModelConverter.Convert(input, output);
             byte[] package = File.ReadAllBytes(output);
-            int vertexStart = BinaryPrimitives.ReadInt32BigEndian(package.AsSpan(36, 4)) + 4 + 44;
+            int vertexStart = BinaryPrimitives.ReadInt32BigEndian(package.AsSpan(36, 4)) + 64;
+            int stride=BinaryPrimitives.ReadInt32BigEndian(package.AsSpan(vertexStart-16));
             for (int i = 0; i < positions.Length; i++)
             {
                 float actual = BitConverter.Int32BitsToSingle(BinaryPrimitives.ReadInt32BigEndian(
-                    package.AsSpan(vertexStart + (i / 3) * 80 + (i % 3) * 4, 4)));
+                    package.AsSpan(vertexStart + (i / 3) * stride + (i % 3) * 4, 4)));
                 if (actual != positions[i]) throw new Exception("Sparse replacement position was lost.");
             }
             void Reject(Action change)

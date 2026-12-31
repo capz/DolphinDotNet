@@ -86,22 +86,22 @@ void GX_InitLightColor(GXLightObj *p,GXColor c){(void)p;if(!authored_test)assert
 void GX_InitLightAttn(GXLightObj *p,float a,float b,float c,float d,float e,float f){(void)p;assert(a==1&&b==0&&c==0&&d==1&&e==0&&f==0);}
 void GX_LoadLightObj(GXLightObj *p,int slot){(void)p;assert(slot==GX_LIGHT0);light_loads++;}
 void GX_SetArray(int attribute,void *p,int stride){assert(attribute>=0&&attribute<32&&(stride==80||stride==24||stride==16||stride==32));indexed_arrays[attribute]=p;indexed_stride[attribute]=stride;}
-static float indexed_float(int attribute,u16 index,int component){const unsigned char *p=indexed_arrays[attribute]+index*indexed_stride[attribute]+component*4;float value;if(indexed_stride[attribute]==24){memcpy(&value,p,4);return value;}return dnd_model_f32(p);}
+static int compact_vat,packed_normals,vertex_colors;
+static float indexed_float(int attribute,u16 index,int component){const unsigned char *p=indexed_arrays[attribute]+index*indexed_stride[attribute]+component*4;float value;if(indexed_stride[attribute]==24&&!packed_normals){memcpy(&value,p,4);return value;}return dnd_model_f32(p);}
 void GX_InvVtxCache(void){vertex_invalidations++;}
-static int compact_vat;
 void GX_Color1x16(u16 index){
  assert(compact_vat);
  const unsigned char *p=indexed_arrays[GX_VA_CLR0]+index*indexed_stride[GX_VA_CLR0];
  GX_Color4u8(p[0],p[1],p[2],p[3]);
 }
 void GX_Position1x16(u16 index){indexed_positions++;
- if(compact_vat){
+ if(compact_vat&&indexed_stride[GX_VA_POS]==16){
    const unsigned char *p=indexed_arrays[GX_VA_POS]+index*16;
    GX_Position3f32((short)dnd_mesh_u16(p)*.001f,(short)dnd_mesh_u16(p+2)*.001f,(short)dnd_mesh_u16(p+4)*.001f);
    return;
  }
- GX_Position3f32(indexed_float(GX_VA_POS,index,0),indexed_float(GX_VA_POS,index,1),indexed_float(GX_VA_POS,index,2));state.vertex[color_index++]=indexed_tint;}
-void GX_Normal1x16(u16 index){indexed_normals++;if(indexed_stride[GX_VA_NRM]==24)skin_normal_reads++;float normal[3];for(int i=0;i<3;i++)normal[i]=indexed_float(GX_VA_NRM,index,i);float nz=0;for(int i=0;i<3;i++)nz+=indexed_normal[2][i]*normal[i];float shade=(64+191*fmaxf(0,nz))/255;GXColor *c=&state.vertex[color_index-1];c->r=(u8)fminf(255,c->r*shade);c->g=(u8)fminf(255,c->g*shade);c->b=(u8)fminf(255,c->b*shade);}
+ GX_Position3f32(indexed_float(GX_VA_POS,index,0),indexed_float(GX_VA_POS,index,1),indexed_float(GX_VA_POS,index,2));if(!vertex_colors)state.vertex[color_index++]=indexed_tint;}
+void GX_Normal1x16(u16 index){indexed_normals++;if(indexed_stride[GX_VA_NRM]==24)skin_normal_reads++;float normal[3];for(int i=0;i<3;i++)normal[i]=packed_normals?(signed char)indexed_arrays[GX_VA_NRM][index*24+i]/64.f:indexed_float(GX_VA_NRM,index,i);float nz=0;for(int i=0;i<3;i++)nz+=indexed_normal[2][i]*normal[i];float shade=(64+191*fmaxf(0,nz))/255;if(vertex_colors)return;GXColor *c=&state.vertex[color_index-1];c->r=(u8)fminf(255,c->r*shade);c->g=(u8)fminf(255,c->g*shade);c->b=(u8)fminf(255,c->b*shade);}
 void GX_TexCoord1x16(u16 index){const unsigned char *p=indexed_arrays[GX_VA_TEX0]+index*indexed_stride[GX_VA_TEX0];indexed_uvs++;
  if(compact_vat){GX_TexCoord2f32(dnd_mesh_u16(p)/65535.f,dnd_mesh_u16(p+2)/65535.f);return;}
  GX_TexCoord2f32(dnd_model_f32(p),dnd_model_f32(p+4));}
@@ -178,9 +178,9 @@ bool dnd_draw_backend_immediate_ready(void){return true;}
 void GX_LoadProjectionMtx(Mtx44 p,int kind){(void)p;(void)kind;}
 void GX_LoadPosMtxImm(Mtx m,int slot){state.world_x=m[0][3];(void)slot;}
 void GX_SetCurrentMtx(int slot){(void)slot;}
-void GX_ClearVtxDesc(void){}
-void GX_SetVtxDesc(int attribute,int mode){(void)attribute;(void)mode;}
-void GX_SetVtxAttrFmt(int format,int attribute,int components,int type,int frac){(void)format;(void)attribute;(void)components;(void)type;(void)frac;}
+void GX_ClearVtxDesc(void){packed_normals=vertex_colors=0;}
+void GX_SetVtxDesc(int attribute,int mode){if(attribute==GX_VA_CLR0)vertex_colors=mode==GX_INDEX16;}
+void GX_SetVtxAttrFmt(int format,int attribute,int components,int type,int frac){if(attribute==GX_VA_NRM)packed_normals=type==GX_S8;(void)format;(void)components;(void)frac;}
 void GX_SetNumChans(int count){(void)count;}
 void GX_SetChanCtrl(int channel,int enable,int ambient,int material,int lights,int diffuse,int attenuation){
  if(channel_test){
@@ -265,7 +265,7 @@ static void submission_boundaries(DndArray *camera,const unsigned char *data,con
  };
  for(unsigned j=0;j<32;j++){
   dnd_model_identity(globals+j*16);globals[j*16+12]=(float)j;
-  meshes[j]=(DndMesh){.node=(int)j,.skin=-1,.material=(int)(j%2),.vertices=3,.indices=3,.data=data,.index=indices};
+  meshes[j]=(DndMesh){.stride=80,.node=(int)j,.skin=-1,.material=(int)(j%2),.vertices=3,.indices=3,.data=data,.index=indices};
  }
  meshes[32]=meshes[0];
  DndModel model={.ready=true,.nodes=32,.meshes=32,.materials=2,.textures=1,.mesh=meshes,.material=materials,.texture=texture};
@@ -337,7 +337,7 @@ int main(void) {
  }
  DndMesh meshes[3]={0};DndMaterial materials[4]={0};DndTexture texture={.width=4,.height=4,.levels=2,.wrap_s=1,.wrap_t=2,.linear=1,.data=pixels};
  for(int i=0;i<3;i++){
-  meshes[i]=(DndMesh){.node=0,.skin=i==1?0:-1,.material=i,.vertices=3,.indices=3,.data=data,.index=indices,.center={0,0,-(float)i}};
+  meshes[i]=(DndMesh){.stride=80,.node=0,.skin=i==1?0:-1,.material=i,.vertices=3,.indices=3,.data=data,.index=indices,.center={0,0,-(float)i}};
   materials[i]=(DndMaterial){.color={.5f,.75f,1,.8f},.cutoff=.5f,.texture=0,.mode=2};
  }
  materials[0].mode|=1;materials[1].two=1;
@@ -602,6 +602,20 @@ int main(void) {
  assert(packed_draw->vertex[0].r==62&&packed_draw->uv[0]==1&&packed_draw->position[0]<0);
  assert(!memcmp(packed_draw->position,direct_draw->position,sizeof(packed_draw->position)));
  assert(!memcmp(packed_draw->vertex,direct_draw->vertex,sizeof(packed_draw->vertex)));
+ // Both packed static and evaluated skinned normals use the indexed path.
+ unsigned char lit_data[96]={0};
+ for(int i=0;i<3;i++){lit_data[i*24+14]=127;memset(lit_data+i*24+20,255,4);}
+ meshes[0]=(DndMesh){.skin=-1,.vertices=3,.indices=3,.data=lit_data,.index=small,.small_indices=true,.stride=24,
+     .uniform_color=true,.unit_normals=true,.color={1,1,1,1}};
+ materials[0].mode=0;
+ old_normals=indexed_normals;
+ assert(!dnd_model_draw(123,world)&&compact_vat==1&&indexed_normals==old_normals+3);
+ assert(fabsf(indexed_normal[2][2]-64.f/127)<.00001f);
+ meshes[0].skin=0;meshes[0].stride=32;
+ float *saved=instance.vertices[0];instance.vertices[0]=instance.vertices[1];
+ assert(!dnd_model_draw(123,world)&&compact_vat==1&&indexed_normals==old_normals+6);
+ assert(fabsf(indexed_normal[2][2]-1)<.00001f);
+ instance.vertices[0]=saved;
  assert(!memcmp(packed_draw->uv,direct_draw->uv,sizeof(packed_draw->uv)));
  assert(!dnd_model_frame_end());
  submission_boundaries(camera,data,indices,&texture);

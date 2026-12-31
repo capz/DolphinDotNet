@@ -216,7 +216,7 @@ static void name(Reader *r, char out[64]) {
 }
 static bool validate(DndModel *m, unsigned char *package, bool restoring) {
   if (m->length < 160 || dnd_model_u32(package) != 0x444e444d ||
-      (dnd_model_u32(package + 4) < 1 || dnd_model_u32(package + 4) > 3) ||
+      dnd_model_u32(package + 4) != 3 ||
       dnd_model_u32(package + 8) != m->length ||
       dnd_model_u32(package + 12) != 6)
     return false;
@@ -304,8 +304,8 @@ static bool validate(DndModel *m, unsigned char *package, bool restoring) {
     mat->mode = (int)number(&r[2]);
     mat->cutoff = scalar(&r[2]);
     mat->two = (int)number(&r[2]);
-    mat->secondary = -1;mat->combiner=0;
-    if(dnd_model_u32(package+4)>=2){mat->secondary=(int)number(&r[2]);mat->combiner=(int)number(&r[2]);}
+    mat->secondary = (int)number(&r[2]);
+    mat->combiner = (int)number(&r[2]);
     if(mat->secondary < -1 || mat->secondary >= (int)m->textures ||
        mat->combiner<0 || mat->combiner>2 ||
        ((mat->combiner==0)!=(mat->secondary==-1)))return false;
@@ -395,13 +395,12 @@ static bool validate(DndModel *m, unsigned char *package, bool restoring) {
         mesh->vertices > 1000000 || !mesh->indices || mesh->indices > 3000000 ||
         mesh->indices % 3)
       return false;
-    bool compact = dnd_model_u32(package+4)==3;
-    unsigned stride = compact ? number(&r[1]) : 80;
+    unsigned stride = number(&r[1]);
     if (stride!=80 && !((stride==16 || stride==24) && mesh->skin<0) &&
         !(stride==32 && mesh->skin>=0)) return false;
     mesh->stride = (unsigned char)stride;
-    mesh->small_indices = compact && mesh->vertices<=65536;
-    if (compact) take(&r[1], (32-((unsigned)(r[1].p-geometry)&31))&31);
+    mesh->small_indices = mesh->vertices<=65536;
+    take(&r[1], (32-((unsigned)(r[1].p-geometry)&31))&31);
     mesh->data = take(&r[1], stride*mesh->vertices);
     mesh->index = take(&r[1], (mesh->small_indices?2:4)*mesh->indices);
     if (!r[1].ok) return false;
@@ -419,7 +418,10 @@ static bool validate(DndModel *m, unsigned char *package, bool restoring) {
        * exporters use them on degenerate faces; do not reject an otherwise
        * eligible whole mesh for those vertices. */
       bool zero_normal=attributes[3]==0&&attributes[4]==0&&attributes[5]==0;
-      if(!zero_normal&&fabsf(normal_length-1)>0.0001f)mesh->unit_normals=false;
+      /* snorm8 component rounding can change squared unit length by
+       * up to 2*sqrt(3)/254 + 3/254^2. Keep the float tolerance strict. */
+      float tolerance = stride==24 ? .0137f : .0001f;
+      if(!zero_normal&&fabsf(normal_length-1)>tolerance)mesh->unit_normals=false;
       for(int c=0;c<4;c++){
         float color=dnd_mesh_color(mesh,p,c);
         if(!isfinite(color))return false;
@@ -427,6 +429,7 @@ static bool validate(DndModel *m, unsigned char *package, bool restoring) {
         if(color!=mesh->color[c]||color<0||color>1)mesh->uniform_color=false;
       }
       if (stride==16 || stride==24) continue;
+      if (stride==32 && p[28]+p[29]+p[30]+p[31]!=255) return false;
       float sum = 0;
       for (int j = 0; j < 4; j++) {
         float weight=dnd_mesh_weight(mesh,p,j);

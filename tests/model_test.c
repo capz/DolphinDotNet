@@ -46,7 +46,7 @@ static void corrupt_cases(const char *root, const unsigned char *original,
     if (test == 0)
       put(data + off + 4, 0); /* self-parent */
     if (test == 1)
-      put(data + off + 4 + 44 + 48, 256); /* invalid vertex joint */
+      data[off + 64 + 24] = 255; /* invalid vertex joint */
     if (test == 2)
       put(data + off + 8, 1024); /* invalid skin node */
     if (test == 3)
@@ -131,9 +131,9 @@ static void fzero_tests(const char *root) {
   const int primitives[]={0x80,0x88,0x90,0x98,0xa0};
   for(unsigned i=0;i<5;i++) {
     char path[128];snprintf(path,sizeof(path),"sd:/fz-primitive-%d.gma",primitives[i]);token=fzero_load(path,NULL,-1,0);
-    const unsigned char *indices=dnd_model_find(token,false)->mesh[0].index;
-    assert(dnd_model_u32(indices)==0 && dnd_model_u32(indices+4)==1 && dnd_model_u32(indices+8)==2);
-    if(primitives[i]!=0x90)assert(dnd_model_u32(indices+12)==(primitives[i]==0x98?1u:0u));
+    const DndMesh *part=dnd_model_find(token,false)->mesh;
+    assert(dnd_mesh_index(part,0)==0 && dnd_mesh_index(part,1)==1 && dnd_mesh_index(part,2)==2);
+    if(primitives[i]!=0x90)assert(dnd_mesh_index(part,3)==(primitives[i]==0x98?1u:0u));
     assert(dnd_model_dispose(token)==0);
   }
   const int formats[]={0,1,2,3,4,5,6,14};
@@ -440,7 +440,7 @@ int main(int argc, char **argv) {
   DndModel *skin_package=dnd_model_find(compact,false);
   unsigned char *bad=malloc(skin_package->length);
   assert(bad);
-  for(unsigned test=0;test<7;test++){
+  for(unsigned test=0;test<10;test++){
     memcpy(bad,skin_package->package,skin_package->length);
     unsigned char *section=bad+dnd_model_u32(bad+36);
     unsigned size=dnd_model_u32(bad+40);
@@ -452,6 +452,9 @@ int main(int argc, char **argv) {
       case 4: section[size-1]=3;break; /* out-of-range index */
       case 5: put(bad+40,--size);break;
       case 6: put(section+64,0x7f800000);break;
+      case 7: put(bad+4,1);break;
+      case 8: put(bad+4,2);break;
+      case 9: section[64+28]^=1;break; /* weights off by one */
     }
     put(bad+44,dnd_model_hash(section,size));
     assert(!dnd_model_begin_data(bad,skin_package->length,65536));
@@ -472,7 +475,7 @@ int main(int argc, char **argv) {
   assert(dnd_model_play(a, 0, 0, 0) == 0);
   assert(dnd_model_control(a, 0, 0.5f) == 0);
   assert(dnd_model_vertex(a, 0, 0, v) == 0);
-  near(v[0], 0.5f);
+  near(v[0], 127.f/255);
   assert(dnd_model_vertex(b, 0, 0, v) == 0);
   near(v[0], 0);
   assert(dnd_model_play(a, 1, 0, 0) == 0);
@@ -481,16 +484,16 @@ int main(int argc, char **argv) {
   near(v[0], 0);
   assert(dnd_model_control(a, 4, 1) == 0);
   assert(dnd_model_vertex(a, 0, 0, v) == 0);
-  near(v[0], 2);
+  near(v[0], 4*127.f/255);
   assert(dnd_model_play(a, 2, 0, 0) == 0);
   assert(dnd_model_control(a, 0, 0.5f) == 0);
   assert(dnd_model_vertex(a, 0, 0, v) == 0);
-  near(v[0], 0.5f);
+  near(v[0], 127.f/255);
   assert(dnd_model_play(a, 3, 0, 0) == 0);
   assert(dnd_model_control(a, 0, 0.5f) == 0);
   assert(dnd_model_vertex(a, 0, 1, v) == 0);
-  near(v[0], 0.5f);
-  near(v[1], 0.5f);
+  near(v[0], 128.f/255);
+  near(v[1], 127.f/255);
   near(v[5], 1);
   assert(dnd_model_play(a, 4, 0, 0) == 0);
   assert(dnd_model_control(a, 0, 0.5f) == 0);
@@ -715,7 +718,7 @@ int main(int argc, char **argv) {
   for(unsigned i=0;i<2;i++) {
     int primitive_model=dnd_model_begin_pso(dnd_string_from_utf8(&heap,primitive_models[i]),gvm_path,NULL,0,16,8*1024*1024);assert(primitive_model);
     DndMesh *mesh=&dnd_model_find(primitive_model,false)->mesh[0];assert(mesh->indices==6);
-    for(unsigned j=0;j<6;j++)assert(dnd_model_u32(mesh->index+j*4)==primitive_indices[i][j]);
+    for(unsigned j=0;j<6;j++)assert(dnd_mesh_index(mesh,j)==primitive_indices[i][j]);
     assert(dnd_model_dispose(primitive_model)==0);
   }
   {

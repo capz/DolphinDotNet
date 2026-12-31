@@ -31,13 +31,13 @@ static DndArray *array(unsigned n) {
 }
 static unsigned char *fixture_package(bool skinned,unsigned *length) {
   unsigned nodes=skinned?256:1;
-  unsigned sizes[6]={4+nodes*108,4+44+3*80+12,36,96,skinned?8+256*68:4,4};
+  unsigned sizes[6]={4+nodes*108,64+3*80+6,44,96,skinned?8+256*68:4,4};
   unsigned offset[6],total=160;
   for(unsigned i=0;i<6;i++){offset[i]=total;total=(total+sizes[i]+31)&~31u;}
   /* Deliberately unaligned logical length exercises the final rounded DMA span. */
   *length=total+13;
   unsigned char *p=calloc(1,*length);assert(p);
-  number(p,0,0x444e444d);number(p,1,1);number(p,2,*length);number(p,3,6);
+  number(p,0,0x444e444d);number(p,1,3);number(p,2,*length);number(p,3,6);
   unsigned char *n=p+offset[0];number(n,0,nodes);
   for(unsigned i=0;i<nodes;i++){
     unsigned char *node=n+4+i*108;
@@ -49,15 +49,16 @@ static unsigned char *fixture_package(bool skinned,unsigned *length) {
   number(g,3,0);number(g,4,3);number(g,5,3);
   scalar(g,9,1);scalar(g,10,1);
   for(unsigned v=0;v<3;v++){
-    unsigned char *vertex=g+48+v*80;
+    unsigned char *vertex=g+64+v*80;
     scalar(vertex,0,v==1?1:0);scalar(vertex,1,v==2?1:0);scalar(vertex,5,1);
     for(unsigned c=8;c<12;c++)scalar(vertex,c,1);
     if(skinned){number(vertex,12,255);scalar(vertex,16,1);}
   }
-  for(unsigned i=0;i<3;i++)number(g+48+3*80,i,i);
+  number(g,12,80);
+  for(unsigned i=0;i<3;i++)g[64+3*80+i*2+1]=(unsigned char)i;
   unsigned char *m=p+offset[2];number(m,0,1);
   for(unsigned c=1;c<5;c++)scalar(m,c,1);
-  number(m,5,0);number(m,6,0);scalar(m,7,0);number(m,8,0);
+  number(m,5,0);number(m,6,0);scalar(m,7,0);number(m,8,0);number(m,9,~0u);
   unsigned char *t=p+offset[3];number(t,0,1);
   number(t,1,4);number(t,2,4);number(t,3,1);number(t,7,64);
   for(unsigned i=0;i<64;i++)t[32+i]=(unsigned char)(i*17+3);

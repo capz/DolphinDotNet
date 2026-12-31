@@ -89,7 +89,8 @@ static int j3d1_materials(J3dImport *c) {
     unsigned mode=2;
     if(m->blend[0])mode|=4|16|(unsigned)m->blend[1]<<5|(unsigned)m->blend[2]<<8;
     floats(&g->section[2],color,4);number(&g->section[2],texture);number(&g->section[2],mode);
-    scalar(&g->section[2],0);number(&g->section[2],m->cull==0);g->materials++;
+    scalar(&g->section[2],0);number(&g->section[2],m->cull==0);
+    import_simple_material(&g->section[2]);g->materials++;
   }
   return !g->memory.failed;
 }

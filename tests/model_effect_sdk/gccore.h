@@ -119,6 +119,7 @@ void GX_Normal3f32(float x,float y,float z);
 #define GX_VA_TEX0 13
 #define GX_VTXFMT0 0
 #define GX_VTXFMT1 1
+#define GX_S8 1
 #define GX_S16 3
 #define GX_U16 2
 #define GX_TEXMTX9 57

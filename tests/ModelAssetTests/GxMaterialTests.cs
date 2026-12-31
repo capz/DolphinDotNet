@@ -20,7 +20,7 @@ static class GxMaterialTests
         File.WriteAllText(input,root.ToJsonString());
         ModelConverter.Convert(input,file,new(){CompileGxMaterials=true});
         byte[] data=File.ReadAllBytes(file);int offset=I(data,52),record=offset+4+40;
-        if(I(data,4)!=2||I(data,offset)!=2||I(data,record+32)<0||I(data,record+36)!=2||(I(data,record+20)&4)==0)
+        if(I(data,4)!=3||I(data,offset)!=2||I(data,record+32)<0||I(data,record+36)!=2||(I(data,record+20)&4)==0)
             throw new Exception("Imported emission TEV record missing.");
         int pixels=Pixels(data,I(data,record+32));
         if(data[pixels]!=255||data[pixels+3]!=8||data[pixels+33]!=38)

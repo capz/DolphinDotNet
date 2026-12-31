@@ -3,7 +3,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define VERTEX_BYTES 80
 #define UV_OFFSET 24
 
 typedef struct {
@@ -50,20 +49,13 @@ void dnd_model_uv_free(DndModelUvTopology *topology)
     memset(topology, 0, sizeof(*topology));
 }
 
-int dnd_model_uv_build(const unsigned char *vertices, unsigned vertex_count,
-                       const unsigned char *indices, unsigned index_count,
-                       DndModelUvTopology *out)
-{
-    return dnd_model_uv_build_layout(vertices,vertex_count,80,indices,index_count,4,out);
-}
-
-int dnd_model_uv_build_layout(const unsigned char *vertices, unsigned vertex_count, unsigned stride,
-                              const unsigned char *indices, unsigned index_count, unsigned index_bytes,
+int dnd_model_uv_build(const unsigned char *vertices, unsigned vertex_count, unsigned stride,
+                              const unsigned char *indices, unsigned index_count,
                               DndModelUvTopology *out)
 {
-    if ((stride!=16 && stride!=24 && stride!=32 && stride!=80) ||
-        (index_bytes!=2 && index_bytes!=4)) return -1;
-    if (!vertices || !indices || !out || !vertex_count || vertex_count > UINT32_MAX / VERTEX_BYTES ||
+    unsigned index_bytes=vertex_count<=65536?2:4;
+    if (stride!=16 && stride!=24 && stride!=32 && stride!=80) return -1;
+    if (!vertices || !indices || !out || !vertex_count || vertex_count > UINT32_MAX / stride ||
         index_count % 3 || index_count > DND_MODEL_UV_MAX_INDICES)
         return -1;
 

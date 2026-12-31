@@ -93,7 +93,7 @@ MipBudgetTests.Run(root,output);
 string gltf=Path.Combine(output,"animated.gltf"),package=Path.Combine(output,"sd","animated.dndmodel");File.WriteAllText(gltf,root.ToJsonString());ModelConverter.Convert(gltf,package);
 {
     string compact=Path.Combine(output,"sd","animated-v3.dndmodel");
-    var options=new ImportOptions{CompactGeometry=true};
+    var options=new ImportOptions();
     ModelConverter.Convert(gltf,compact,options);
     byte[] data=File.ReadAllBytes(compact);
     int Read(int offset)=>BinaryPrimitives.ReadInt32BigEndian(data.AsSpan(offset));
@@ -133,7 +133,7 @@ string gltf=Path.Combine(output,"animated.gltf"),package=Path.Combine(output,"sd
     primitives[2]!["attributes"]!["TEXCOORD_0"]=Extra([0,0,2,0,0,1],"VEC2");
     string input=Path.Combine(output,"mixed.gltf"),target=Path.Combine(output,"sd","mixed-v3.dndmodel");
     File.WriteAllText(input,scene.ToJsonString());
-    ModelConverter.Convert(input,target,new(){CompactGeometry=true,CompileGxMaterials=true});
+    ModelConverter.Convert(input,target,new(){CompileGxMaterials=true});
     var data=File.ReadAllBytes(target);
     int Read(int offset)=>BinaryPrimitives.ReadInt32BigEndian(data.AsSpan(offset));
     int section=Read(36),at=section+4;
@@ -187,7 +187,7 @@ ModelConverter.Convert(gltf,package+".second");if(!bytes.SequenceEqual(File.Read
     ModelConverter.Convert(gltf,package+".blend");
     var blendPackage=File.ReadAllBytes(package+".blend");
     int materialsOffset=checked((int)BinaryPrimitives.ReadUInt32BigEndian(blendPackage.AsSpan(52,4)));
-    int modeOffset=materialsOffset+4+32+16+4;
+    int modeOffset=materialsOffset+4+40+16+4;
     if(BinaryPrimitives.ReadUInt32BigEndian(blendPackage.AsSpan(modeOffset,4))!=6)
         throw new Exception("BLEND/unlit bits not retained in material.");
     blended["materials"]![0]!["alphaMode"]="UNKNOWN";
@@ -217,15 +217,14 @@ ModelConverter.Convert(gltf,package+".second");if(!bytes.SequenceEqual(File.Read
     var converted=File.ReadAllBytes(package+".uv-transform");
     if(bytes.SequenceEqual(converted))
         throw new Exception("Texture transform failed to modify geometry.");
-    // DNMD: mesh section offset at byte 36, one mesh count, 44-byte mesh
-    // header, then position(12) + normal(12) before UV(8).
+    // This transformed skinned triangle fits the packed UV range.
     int meshOffset=checked((int)BinaryPrimitives.ReadUInt32BigEndian(converted.AsSpan(36,4)));
-    int firstUv=meshOffset+4+44+24;
-    float U(int offset)=>BitConverter.Int32BitsToSingle(BinaryPrimitives.ReadInt32BigEndian(converted.AsSpan(offset,4)));
-    if(Math.Abs(U(firstUv)-0.25f)>0.0001f||Math.Abs(U(firstUv+4)-0.5f)>0.0001f)
+    int firstUv=meshOffset+64+16;
+    float U(int offset)=>BinaryPrimitives.ReadUInt16BigEndian(converted.AsSpan(offset))/65535f;
+    if(Math.Abs(U(firstUv)-0.25f)>0.0001f||Math.Abs(U(firstUv+2)-0.5f)>0.0001f)
         throw new Exception("Incorrect baked KHR_texture_transform offset/scale.");
     // Second vertex originally has UV (1,0), transformed to (0.75,0.5).
-    if(Math.Abs(U(firstUv+80)-0.75f)>0.0001f||Math.Abs(U(firstUv+84)-0.5f)>0.0001f)
+    if(Math.Abs(U(firstUv+32)-0.75f)>0.0001f||Math.Abs(U(firstUv+34)-0.5f)>0.0001f)
         throw new Exception("Incorrect baked KHR_texture_transform UV1.");
     transformed["materials"]![0]!["pbrMetallicRoughness"]!["baseColorTexture"]!["extensions"]!["KHR_texture_transform"]!["texCoord"]=2;
     File.WriteAllText(gltf,transformed.ToJsonString());

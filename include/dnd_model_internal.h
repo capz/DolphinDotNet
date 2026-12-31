@@ -20,7 +20,7 @@ typedef struct {
   const unsigned char *data, *index;
   /* Validated once while publishing/restoring immutable package geometry. */
   bool uniform_color, unit_normals; /* unit_normals also permits zero normals. */
-  unsigned char stride; /* 0 (legacy), 16, 24, 32 or 80 */
+  unsigned char stride; /* 16, 24, 32 or 80 */
   bool small_indices;
   float color[4];
 } DndMesh;
@@ -37,7 +37,7 @@ typedef struct {
 typedef struct {
   float color[4], cutoff;
   int texture, mode, two;
-  int secondary, combiner; /* DNMD v2: 0=original, 1=multiply, 2=add */
+  int secondary, combiner; /* DNDM v3: 0=original, 1=multiply, 2=add */
 } DndMaterial;
 typedef struct {
   unsigned width, height, levels, size;
@@ -100,8 +100,7 @@ extern DndInstance *dnd_instances[DND_INSTANCE_SLOTS];
 extern bool dnd_model_frame_active;
 unsigned dnd_model_u32(const unsigned char *p);
 float dnd_model_f32(const unsigned char *p);
-/* DNDM v3 stores big-endian attributes in place. Zero-initialized legacy
- * meshes (including live importers) keep the original 80-byte layout. */
+/* DNDM v3 stores big-endian attributes in place. */
 static inline unsigned dnd_mesh_u16(const unsigned char *p) {
   return ((unsigned)p[0] << 8) | p[1];
 }
@@ -109,7 +108,7 @@ static inline unsigned dnd_mesh_index(const DndMesh *m,unsigned i) {
   return m->small_indices ? dnd_mesh_u16(m->index+2*i) : dnd_model_u32(m->index+4*i);
 }
 static inline const unsigned char *dnd_mesh_vertex(const DndMesh *m,unsigned i) {
-  return m->data + i*(m->stride ? m->stride : 80);
+  return m->data + i*m->stride;
 }
 static inline void dnd_mesh_pose(const DndMesh *m,const unsigned char *p,float out[6]) {
   if (m->stride == 16) {
@@ -122,11 +121,11 @@ static inline void dnd_mesh_pose(const DndMesh *m,const unsigned char *p,float o
   }
 }
 static inline float dnd_mesh_uv(const DndMesh *m,const unsigned char *p,int c) {
-  if (!m->stride || m->stride==80) return dnd_model_f32(p+24+4*c);
+  if (m->stride==80) return dnd_model_f32(p+24+4*c);
   return dnd_mesh_u16(p+(m->stride==16?8:16)+2*c)/65535.f;
 }
 static inline float dnd_mesh_color(const DndMesh *m,const unsigned char *p,int c) {
-  if (!m->stride || m->stride==80) return dnd_model_f32(p+32+4*c);
+  if (m->stride==80) return dnd_model_f32(p+32+4*c);
   return p[(m->stride==16?12:20)+c]/255.f;
 }
 static inline unsigned dnd_mesh_joint(const DndMesh *m,const unsigned char *p,int j) {

@@ -50,19 +50,21 @@ Override `DndAssetsCommand` if the tool is not on PATH. Conversion currently run
 
 ## Compact geometry (DNDM v3)
 
-Use the desktop converter with a v3-capable runtime for glTF, GLB or Assimp
-imports. Existing commands keep emitting the earlier packages by default.
+The desktop converter and all native source importers produce DNDM v3.
+This runtime accepts only v3. Rebuild existing packages and embedded byte arrays
+from their source assets before updating. Changing a version tag alone leaves
+invalid vertex offsets and index widths.
 
 ```sh
-dnd-assets model room.glb room.dndmodel --compact-geometry --cmpr --mip-levels 2
+dnd-assets model room.glb room.dndmodel --cmpr --mip-levels 2
 ```
 
-The equivalent API option is `ImportOptions.CompactGeometry = true`. The loader
-accepts versions 1, 2 and 3. Use `Model.LoadAsync(path)` to read directly into
+Use `Model.LoadAsync(path)` to read directly into
 native storage in chunks of up to 4 KiB. `Model.FromPackage(bytes)` still takes
 an owned copy, so callers should budget for the input buffer too.
 
-The converter chooses a layout independently for each primitive.
+The desktop converter selects a layout per primitive. Native source importers
+use the full-precision layout to avoid quantizing live assets.
 
 | Stride | Selection | Attributes in byte order |
 |---|---|---|
@@ -75,18 +77,17 @@ Compact conversion rounds normals to multiples of 1/127, UVs to 1/65535 and
 colors to 1/255. Cumulative weight rounding makes the four bytes sum to 255.
 Positions preserve the original floats or round-trip at millimetre precision.
 UVs outside [0,1], out-of-range normals or colors, and larger joint indices
-select the 80-byte layout. Use the original converter settings for assets that
-require full precision throughout. Animation tracks retain their original format.
+select the 80-byte layout. Animation tracks retain their original precision.
 
-Version 3 uses the v2 material record and six-section directory. In section 2,
+The six-section package uses 40-byte material records. In section 2,
 each 44-byte mesh header is followed by a big-endian u32 stride and zero padding
 to the next 32-byte boundary. Indices immediately follow the vertices. They
 are big-endian u16 through 65,536 vertices and u32 above that. The next header
 starts directly after the index array. All other section encodings are unchanged.
 
-GX fetches packed positions, colors and UVs directly for eligible unlit geometry
-with white material color. The direct draw fallback decodes attributes as it
-emits vertices for lighting, animated channels or custom materials. Neither path
+[Indexed GX submission](indexed-rigid-models.md) fetches packed positions,
+normals, colors and UVs for eligible lit and unlit meshes. The direct draw
+fallback decodes attributes for animated channels and unsupported transforms. Neither path
 allocates an expanded bind mesh. Skinned instances still need evaluated
 positions and normals, 24 bytes per vertex. Budget for those separately.
 
@@ -197,9 +198,8 @@ Later phases cover morph/complex-skin baking, compressed glTF decoding, optimize
 
 Use `dnd-assets model INPUT OUTPUT --compile-gx-materials` for the explicit
 fixed-function material mapping described in [phase 2 materials](phase2-materials.md).
-It emits DNMD v2 material records, retaining up to two runtime texture maps and
-selecting imported multiply/add TEV stages. Default conversions and native source
-importers still emit v1; the runtime accepts both. This does not enable faithful
+It selects imported multiply/add TEV stages and retains up to two texture maps
+per material. This does not enable faithful
 PBR shading or silently opt into normal/metallic/roughness approximation.
 
 `Renderer.DrawModels(objects, instanceScratch, worldScratch)` uses the active
@@ -212,7 +212,7 @@ Neither algorithm resolves intersections or sorts individual triangles.
 
 For static fixed-view material presentation, `--bake-neutral-studio` evaluates
 metallic/roughness, normal, emission and occlusion contributions offline into unlit
-DNMD v1 textures. The [neutral studio setup and remaining work](neutral-studio-baking.md)
+DNDM v3 textures. The [neutral studio setup and remaining work](neutral-studio-baking.md)
 defines the light/view/color contract and restrictions. Baked highlights do not
 respond to camera orbit or changing lights; this flag is separate from runtime
 GX mapping and explicit diffuse approximation.

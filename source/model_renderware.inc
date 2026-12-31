@@ -361,6 +361,7 @@ static int rw_material(RwImport *c, RwChunk chunk, unsigned flags) {
   number(&c->gc.section[2], mode);
   scalar(&c->gc.section[2], .5f);
   number(&c->gc.section[2], 0);
+  import_simple_material(&c->gc.section[2]);
   c->gc.materials++;
   return !c->gc.memory.failed;
 }

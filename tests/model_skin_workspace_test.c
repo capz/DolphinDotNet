@@ -46,7 +46,7 @@ static void check_workspace(unsigned first_joints,unsigned second_joints){
     }
     for(unsigned j=0;j<4;j++)put(vertices[i]+48+j*4,joints-1);
     put_float(vertices[i]+64,1);
-    meshes[i]=(DndMesh){.node=0,.skin=(int)i,.material=0,.vertices=1,.data=vertices[i]};
+    meshes[i]=(DndMesh){.stride=80,.node=0,.skin=(int)i,.material=0,.vertices=1,.data=vertices[i]};
   }
   DndMaterial material={0};
   DndModel model={.token=700,.refs=1,.ready=true,.nodes=largest,.meshes=mesh_count,.materials=1,.skins=mesh_count,

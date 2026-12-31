@@ -310,6 +310,7 @@ static int hsd_material(HsdImport *c, unsigned mobj, unsigned cull,
   number(&c->gc.section[2], mode);
   scalar(&c->gc.section[2], cutoff);
   number(&c->gc.section[2], cull == 0);
+  import_simple_material(&c->gc.section[2]);
   return !c->gc.memory.failed;
 }
 static int hsd_weights(HsdImport *c, unsigned owner, unsigned kind,

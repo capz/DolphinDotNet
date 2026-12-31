@@ -756,6 +756,7 @@ static int ep3_polygons(PsoExImport *c, unsigned node, unsigned at,
     number(&c->gc.section[2], mode);
     scalar(&c->gc.section[2], .5f);
     number(&c->gc.section[2], (flags & 16) != 0);
+    import_simple_material(&c->gc.section[2]);
     ImportBuffer v = {0}, ix = {0};
     v.memory = ix.memory = &c->gc.memory;
     GcSkin *skin = imp_alloc(&c->gc.memory, sizeof(GcSkin));
@@ -862,6 +863,7 @@ static int ep3_gj_geometry(PsoExImport *c) {
     number(&c->gc.section[2], 0);
     scalar(&c->gc.section[2], .5f);
     number(&c->gc.section[2], 0);
+    import_simple_material(&c->gc.section[2]);
   }
   c->gc.materials = c->textures + 1;
   return ok && !c->gc.memory.failed;
