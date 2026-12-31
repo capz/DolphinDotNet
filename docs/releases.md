@@ -3,9 +3,17 @@
 `eng/Package.props` holds the default development version. Core, GameCube, SDK
 and Templates share the version; GameCube declares its Core dependency through
 its project reference. The template package embeds matching SDK/GameCube pins.
-The first release on the stable numbering scheme is `0.2.0`. Each subsequent
-commit on the first-parent history of `main` advances the minor number once
-(`0.3.0`, `0.4.0`, and so on). The patch stays at zero. Run
+The first release on the stable numbering scheme is `0.2.0`. Each first-parent
+commit on `main` counts once. Start a fix-only PR title with `fix:` or
+`fix(scope):` and preserve that title when merging. A fix advances only the
+patch number (`0.2.0` → `0.2.1` → `0.2.2`). Other changes advance the minor
+and reset the patch (`0.2.2` → `0.3.0`). Use `feat:` for releases that combine
+features and fixes.
+
+PR checks use the PR title. Publication reads the squash or direct commit
+subject, or the PR title in a standard GitHub merge commit. Matching ignores
+case and also recognizes titles starting with Fix, Fixes, Fixed, Bugfix or
+Hotfix as separate words. Run
 `python3 eng/release_version.py` in a full checkout of the release commit to
 print the exact version. Pull requests and retries never consume a number.
 Rerunning a commit reuses the same immutable version. A failed release may leave

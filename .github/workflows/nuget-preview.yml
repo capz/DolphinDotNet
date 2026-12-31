@@ -40,6 +40,8 @@ jobs:
           dotnet-version: '8.0.x'
       - run: python3 -m unittest discover -s tests -p test_release_version.py
       - id: version
+        env:
+          DND_PR_TITLE: ${{ github.event.pull_request.title }}
         run: |
           version=$(python3 eng/release_version.py)
           echo "version=$version" >> "$GITHUB_OUTPUT"
