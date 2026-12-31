@@ -11,7 +11,7 @@ def release_version():
     if git("rev-parse", "--is-shallow-repository") != "false":
         raise RuntimeError("Release numbering requires full Git history")
     # First-parent history counts a merged PR once, regardless of branch length.
-    history = git("log", "--first-parent", "--diff-merges=first-parent", "--format=%H",
+    history = git("log", "--first-parent", "--no-patch", "--format=%H",
                   "--", "eng/release_version.py").splitlines()
     if not history:
         raise RuntimeError("Missing release numbering baseline")

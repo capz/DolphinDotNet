@@ -131,7 +131,8 @@ internal static class AotCompiler
         {
             while(model.Types.TryGetValue(type,out var tm))
             {
-                if(type==parent)return true;
+                // A closed generic call may name the specialization while BaseType stores its definition.
+                if(type==parent || type==model.Types.GetValueOrDefault(parent)?.GenericDefinition)return true;
                 type=tm.BaseType??"";
             }
             return false;
