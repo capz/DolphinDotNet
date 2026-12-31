@@ -91,6 +91,58 @@ File.WriteAllText(Path.Combine(output,"sd","live.obj"),
     "v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nf 1/1 2/2 3/3\n");
 MipBudgetTests.Run(root,output);
 string gltf=Path.Combine(output,"animated.gltf"),package=Path.Combine(output,"sd","animated.dndmodel");File.WriteAllText(gltf,root.ToJsonString());ModelConverter.Convert(gltf,package);
+{
+    string compact=Path.Combine(output,"sd","animated-v3.dndmodel");
+    var options=new ImportOptions{CompactGeometry=true};
+    ModelConverter.Convert(gltf,compact,options);
+    byte[] data=File.ReadAllBytes(compact);
+    int Read(int offset)=>BinaryPrimitives.ReadInt32BigEndian(data.AsSpan(offset));
+    int section=Read(36);
+    if(Read(4)!=3||Read(section+48)!=32||Read(40)!=64+3*32+6)
+        throw new Exception("Expected aligned v3 skin with three short indices.");
+    var vertex=data.AsSpan(section+64,32);
+    if(vertex[25]!=1 || vertex[28]+vertex[29]!=255)
+        throw new Exception("Compact joint or normalized weight changed.");
+    ModelConverter.Convert(gltf,compact+".again",options);
+    if(!data.SequenceEqual(File.ReadAllBytes(compact+".again")))throw new Exception("Nondeterministic compact mesh");
+}
+{
+    // One section with three different layouts and odd triangle counts.
+    // The following primitive header starts immediately after a u16 triplet.
+    var scene=root.DeepClone().AsObject();
+    scene["nodes"]![2]!.AsObject().Remove("skin");
+    scene.Remove("skins");
+    scene.Remove("animations");
+    var primitives=scene["meshes"]![0]!["primitives"]!.AsArray();
+    var attrs=primitives[0]!["attributes"]!.AsObject();
+    attrs.Remove("JOINTS_0");attrs.Remove("WEIGHTS_0");
+    int Extra(float[] values,string type)
+    {
+        var buffers=scene["buffers"]!.AsArray();
+        var slices=scene["bufferViews"]!.AsArray();
+        var attributes=scene["accessors"]!.AsArray();
+        var raw=values.SelectMany(BitConverter.GetBytes).ToArray();
+        buffers.Add(new JsonObject{["uri"]="data:application/octet-stream;base64,"+Convert.ToBase64String(raw),["byteLength"]=raw.Length});
+        slices.Add(new JsonObject{["buffer"]=buffers.Count-1,["byteLength"]=raw.Length});
+        attributes.Add(new JsonObject{["bufferView"]=slices.Count-1,["componentType"]=5126,["count"]=3,["type"]=type});
+        return attributes.Count-1;
+    }
+    primitives.Add(primitives[0]!.DeepClone());
+    primitives[1]!["attributes"]!["NORMAL"]=Extra([0,1,0,0,1,0,0,1,0],"VEC3");
+    primitives.Add(primitives[0]!.DeepClone());
+    primitives[2]!["attributes"]!["TEXCOORD_0"]=Extra([0,0,2,0,0,1],"VEC2");
+    string input=Path.Combine(output,"mixed.gltf"),target=Path.Combine(output,"sd","mixed-v3.dndmodel");
+    File.WriteAllText(input,scene.ToJsonString());
+    ModelConverter.Convert(input,target,new(){CompactGeometry=true,CompileGxMaterials=true});
+    var data=File.ReadAllBytes(target);
+    int Read(int offset)=>BinaryPrimitives.ReadInt32BigEndian(data.AsSpan(offset));
+    int section=Read(36),at=section+4;
+    foreach(int stride in new[]{24,16,80}){
+        if(Read(at+44)!=stride)throw new Exception("Unexpected compact layout");
+        at=((at+48+31)&~31)+3*stride+6;
+    }
+    if(at!=section+Read(40))throw new Exception("Unexpected compact section length");
+}
 byte[] bytes=File.ReadAllBytes(package);if(BinaryPrimitives.ReadUInt32BigEndian(bytes)!=0x444e444d)throw new Exception("Package magic.");
 int textureOffset=checked((int)BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan(16+3*16+4)));var texture=bytes.AsSpan(textureOffset+4+28,64);if(texture[0]!=255||texture[1]!=0||texture[3]!=30||texture[32]!=0||texture[33]!=50||texture[40]!=40)throw new Exception("GX RGBA8 tile fixture.");
 {

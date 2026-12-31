@@ -7,6 +7,7 @@ namespace DolphinDotNet.Assets;
 
 public sealed class ImportOptions
 {
+    public bool CompactGeometry { get; set; }
     public bool CompressModelTextures { get; set; }
     public int TextureLimit { get; set; } = 256;
     /// <summary>Total mip levels including the base; zero retains the full chain.</summary>
@@ -46,6 +47,7 @@ public static class ModelConverter
             }
             else if(ext is ".gj" or ".xj")
             {
+                if(options.CompactGeometry)throw new NotSupportedException("Compact geometry requires glTF/GLB or Assimp input.");
                 if(options.CompressModelTextures)throw new NotSupportedException("CMPR conversion requires glTF/GLB or Assimp input.");
                 if(options.MaximumMipLevels!=0)throw new NotSupportedException("Mip-level limits apply to glTF/GLB and Assimp imports, not direct PSO packages.");
                 if(options.BakeNeutralStudio)throw new InvalidDataException("Studio baking requires a static glTF/GLB or Assimp scene with UV0.");

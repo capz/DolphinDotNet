@@ -17,5 +17,9 @@ typedef struct {
 int dnd_model_uv_build(const unsigned char *vertices, unsigned vertex_count,
                        const unsigned char *indices, unsigned index_count,
                        DndModelUvTopology *out);
+/* Packed and legacy DNDM layouts. Pass the validated mesh strides in bytes. */
+int dnd_model_uv_build_layout(const unsigned char *vertices, unsigned vertex_count, unsigned stride,
+                              const unsigned char *indices, unsigned index_count, unsigned index_bytes,
+                              DndModelUvTopology *out);
 void dnd_model_uv_free(DndModelUvTopology *topology);
 #endif

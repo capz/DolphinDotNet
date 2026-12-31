@@ -85,12 +85,26 @@ void GX_InitLightPos(GXLightObj *p,float x,float y,float z){(void)p;assert(x==0&
 void GX_InitLightColor(GXLightObj *p,GXColor c){(void)p;if(!authored_test)assert(c.r==191&&c.g==191&&c.b==191);}
 void GX_InitLightAttn(GXLightObj *p,float a,float b,float c,float d,float e,float f){(void)p;assert(a==1&&b==0&&c==0&&d==1&&e==0&&f==0);}
 void GX_LoadLightObj(GXLightObj *p,int slot){(void)p;assert(slot==GX_LIGHT0);light_loads++;}
-void GX_SetArray(int attribute,void *p,int stride){assert(attribute>=0&&attribute<32&&(stride==80||stride==24));indexed_arrays[attribute]=p;indexed_stride[attribute]=stride;}
+void GX_SetArray(int attribute,void *p,int stride){assert(attribute>=0&&attribute<32&&(stride==80||stride==24||stride==16||stride==32));indexed_arrays[attribute]=p;indexed_stride[attribute]=stride;}
 static float indexed_float(int attribute,u16 index,int component){const unsigned char *p=indexed_arrays[attribute]+index*indexed_stride[attribute]+component*4;float value;if(indexed_stride[attribute]==24){memcpy(&value,p,4);return value;}return dnd_model_f32(p);}
 void GX_InvVtxCache(void){vertex_invalidations++;}
-void GX_Position1x16(u16 index){indexed_positions++;GX_Position3f32(indexed_float(GX_VA_POS,index,0),indexed_float(GX_VA_POS,index,1),indexed_float(GX_VA_POS,index,2));state.vertex[color_index++]=indexed_tint;}
+static int compact_vat;
+void GX_Color1x16(u16 index){
+ assert(compact_vat);
+ const unsigned char *p=indexed_arrays[GX_VA_CLR0]+index*indexed_stride[GX_VA_CLR0];
+ GX_Color4u8(p[0],p[1],p[2],p[3]);
+}
+void GX_Position1x16(u16 index){indexed_positions++;
+ if(compact_vat){
+   const unsigned char *p=indexed_arrays[GX_VA_POS]+index*16;
+   GX_Position3f32((short)dnd_mesh_u16(p)*.001f,(short)dnd_mesh_u16(p+2)*.001f,(short)dnd_mesh_u16(p+4)*.001f);
+   return;
+ }
+ GX_Position3f32(indexed_float(GX_VA_POS,index,0),indexed_float(GX_VA_POS,index,1),indexed_float(GX_VA_POS,index,2));state.vertex[color_index++]=indexed_tint;}
 void GX_Normal1x16(u16 index){indexed_normals++;if(indexed_stride[GX_VA_NRM]==24)skin_normal_reads++;float normal[3];for(int i=0;i<3;i++)normal[i]=indexed_float(GX_VA_NRM,index,i);float nz=0;for(int i=0;i<3;i++)nz+=indexed_normal[2][i]*normal[i];float shade=(64+191*fmaxf(0,nz))/255;GXColor *c=&state.vertex[color_index-1];c->r=(u8)fminf(255,c->r*shade);c->g=(u8)fminf(255,c->g*shade);c->b=(u8)fminf(255,c->b*shade);}
-void GX_TexCoord1x16(u16 index){const unsigned char *p=indexed_arrays[GX_VA_TEX0]+index*indexed_stride[GX_VA_TEX0];indexed_uvs++;GX_TexCoord2f32(dnd_model_f32(p),dnd_model_f32(p+4));}
+void GX_TexCoord1x16(u16 index){const unsigned char *p=indexed_arrays[GX_VA_TEX0]+index*indexed_stride[GX_VA_TEX0];indexed_uvs++;
+ if(compact_vat){GX_TexCoord2f32(dnd_mesh_u16(p)/65535.f,dnd_mesh_u16(p+2)/65535.f);return;}
+ GX_TexCoord2f32(dnd_model_f32(p),dnd_model_f32(p+4));}
 void dnd_draw_backend_restore(void){memset(&state,0,sizeof(state));memset(state.colors,0x5a,sizeof(state.colors));memset(state.konst,0x5a,sizeof(state.konst));state.count=-1;restores++;}
 void GX_SetNumTevStages(int n){assert(n>0&&n<=16);state.count=n;}
 void GX_SetTevDirect(int s){state.stages[s].direct=1;}
@@ -100,7 +114,8 @@ void GX_SetTevColor(int s,GXColor c){state.colors[s]=c;}
 void GX_SetTevColorS10(int s,GXColorS10 c){assert(s>=0&&s<4);authored_colors[s]=c;}
 void GX_SetZCompLoc(int location){authored_depth_location=location;}
 void GX_SetDither(int enabled){authored_dither=enabled;}
-void GX_LoadTexMtxImm(Mtx matrix,int slot,int projection){assert(slot==30&&projection==1);memcpy(authored_tex_matrix,matrix,sizeof(Mtx));}
+void GX_LoadTexMtxImm(Mtx matrix,int slot,int projection){if(slot==GX_TEXMTX9){assert(projection==1&&matrix[0][0]==1.f/65535);return;}
+ assert(slot==30&&projection==1);memcpy(authored_tex_matrix,matrix,sizeof(Mtx));}
 void GX_SetTevKColor(int s,GXColor c){state.konst[s]=c;}
 void GX_SetTevOrder(int s,int c,int t,int r){state.stages[s].coord=c;state.stages[s].tex=t;state.stages[s].raster=r;}
 void GX_SetTevKColorSel(int s,int k){state.stages[s].konst=k;}
@@ -122,7 +137,7 @@ void GX_SetCullMode(int c){state.cull=c;}
 void GX_SetZMode(int e,int c,int w){assert(e&&c==GX_LEQUAL);state.zwrite=w;}
 void GX_SetBlendMode(int m,int s,int d,int op){if(!authored_test)assert(!op);state.blend=m;state.src=s;state.dst=d;}
 void GX_SetAlphaCompare(int c,int cutoff,int op,int other,int ref){if(!authored_test&&!v4_test)assert(!op&&other==GX_ALWAYS&&!ref);state.compare=c;state.cutoff=cutoff;state.compare_op=op;state.compare1=other;state.reference1=ref;}
-void GX_Begin(int p,int f,u16 n){assert(p==GX_TRIANGLES&&f==0&&n==3&&state.count>0);position_index=color_index=uv_index=0;
+void GX_Begin(int p,int f,u16 n){assert(p==GX_TRIANGLES&&(f==0||f==1)&&n==3&&state.count>0);compact_vat=f;position_index=color_index=uv_index=0;
  for(int i=0;i<state.count;i++){Stage *s=&state.stages[i];
  if(i>0&&i==state.count-1&&s->b==GX_CC_C2&&s->c==GX_CC_A2){
   assert(s->direct==1&&s->swap==1&&s->raster==GX_COLORNULL&&s->tex==GX_TEXMAP_NULL&&s->coord==GX_TEXCOORDNULL);
@@ -567,6 +582,28 @@ int main(void) {
  assert(!dnd_model_frame_end()&&!dnd_model_tint(123,0));
  model.package=NULL;model.length=0;
  free(batch_ids);free(batch_worlds);memcpy(materials,original_materials,sizeof(materials));
+ // Compare the packed GX fetches and fallback on nonuniform colours,
+ // reversed indices, signed positions and both UV endpoints.
+ unsigned char packed[48]={0},small[]={0,2,0,1,0,0};
+ for(int i=0;i<3;i++){
+   packed[16*i]=i==2?255:0;packed[16*i+1]=i;
+   packed[16*i+8]=packed[16*i+9]=i==2?255:0;
+   packed[16*i+12]=i+60;packed[16*i+15]=255;
+ }
+ model.meshes=1;
+ meshes[0]=(DndMesh){.skin=-1,.vertices=3,.indices=3,.data=packed,.index=small,.small_indices=true,.stride=16};
+ materials[0]=(DndMaterial){.color={1,1,1,1},.texture=0,.mode=2};
+ assert(!dnd_model_frame_begin(camera,camera));
+ old_allocations=allocations;before=draws;
+ assert(!dnd_model_draw(123,world)&&compact_vat==1&&allocations==old_allocations);
+ custom_scene_active=true;
+ assert(!dnd_model_draw(123,world)&&compact_vat==0);custom_scene_active=false;
+ Draw *packed_draw=&record[before%16],*direct_draw=&record[(before+1)%16];
+ assert(packed_draw->vertex[0].r==62&&packed_draw->uv[0]==1&&packed_draw->position[0]<0);
+ assert(!memcmp(packed_draw->position,direct_draw->position,sizeof(packed_draw->position)));
+ assert(!memcmp(packed_draw->vertex,direct_draw->vertex,sizeof(packed_draw->vertex)));
+ assert(!memcmp(packed_draw->uv,direct_draw->uv,sizeof(packed_draw->uv)));
+ assert(!dnd_model_frame_end());
  submission_boundaries(camera,data,indices,&texture);
  assert(dnd_draw_release(dual_alpha_effect)==0&&dnd_draw_release(alpha_effect)==0&&dnd_draw_release(short_effect)==0&&dnd_draw_release(textured)==0&&dnd_draw_release(replacement)==0&&dnd_draw_release(wrong)==0);
  assert(dnd_draw_total_bytes()==0&&dnd_draw_live()==0);

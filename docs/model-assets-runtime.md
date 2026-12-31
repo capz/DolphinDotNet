@@ -48,6 +48,48 @@ Each conversion writes a `.deps.json` manifest with SHA-256 hashes of source fil
 
 Override `DndAssetsCommand` if the tool is not on PATH. Conversion currently runs on every build; the manifest is available for external content-hash caching. Output is published only after conversion succeeds. Packages are deterministic for the same source/options/importer.
 
+## Compact geometry (DNDM v3)
+
+Use the desktop converter with a v3-capable runtime for glTF, GLB or Assimp
+imports. Existing commands keep emitting the earlier packages by default.
+
+```sh
+dnd-assets model room.glb room.dndmodel --compact-geometry --cmpr --mip-levels 2
+```
+
+The equivalent API option is `ImportOptions.CompactGeometry = true`. The loader
+accepts versions 1, 2 and 3. Use `Model.LoadAsync(path)` to read directly into
+native storage in chunks of up to 4 KiB. `Model.FromPackage(bytes)` still takes
+an owned copy, so callers should budget for the input buffer too.
+
+The converter chooses a layout independently for each primitive.
+
+| Stride | Selection | Attributes in byte order |
+|---|---|---|
+| 16 | Static, exact integer millimetres and a constant +Y normal | XYZ s16, two padding bytes, UV unorm16, RGBA8 |
+| 24 | Other static geometry | XYZ float32, normal snorm8×3, one padding byte, UV unorm16, RGBA8 |
+| 32 | Skinned, all joint indices fit in a byte | 24-byte layout followed by four u8 joints and four unorm8 weights |
+| 80 | Full precision fallback | Original float attributes, u32 joints and float weights |
+
+Compact conversion rounds normals to multiples of 1/127, UVs to 1/65535 and
+colors to 1/255. Cumulative weight rounding makes the four bytes sum to 255.
+Positions preserve the original floats or round-trip at millimetre precision.
+UVs outside [0,1], out-of-range normals or colors, and larger joint indices
+select the 80-byte layout. Use the original converter settings for assets that
+require full precision throughout. Animation tracks retain their original format.
+
+Version 3 uses the v2 material record and six-section directory. In section 2,
+each 44-byte mesh header is followed by a big-endian u32 stride and zero padding
+to the next 32-byte boundary. Indices immediately follow the vertices. They
+are big-endian u16 through 65,536 vertices and u32 above that. The next header
+starts directly after the index array. All other section encodings are unchanged.
+
+GX fetches packed positions, colors and UVs directly for eligible unlit geometry
+with white material color. The direct draw fallback decodes attributes as it
+emits vertices for lighting, animated channels or custom materials. Neither path
+allocates an expanded bind mesh. Skinned instances still need evaluated
+positions and normals, 24 bytes per vertex. Budget for those separately.
+
 ## Load, animate and draw
 
 Mount the desired device before loading. Async loads run on the runtime background executor; use `await` without an application pump. Source parsing releases the managed execution gate; storage and final publication remain serialized. See [async source loading](model-source-import.md#shared-execution-and-memory-contract) for cancellation and scheduling details. Large package, texture, pose and skinned-vertex allocations are native, outside the 256 KiB managed heap.

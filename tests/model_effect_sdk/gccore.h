@@ -118,6 +118,12 @@ void GX_Normal3f32(float x,float y,float z);
 #define GX_VA_POS 9
 #define GX_VA_TEX0 13
 #define GX_VTXFMT0 0
+#define GX_VTXFMT1 1
+#define GX_S16 3
+#define GX_U16 2
+#define GX_TEXMTX9 57
+#define GX_MTX2x4 1
+void GX_Color1x16(u16 index);
 void GX_LoadProjectionMtx(Mtx44 p,int kind);
 void GX_LoadPosMtxImm(Mtx m,int slot);
 void GX_SetCurrentMtx(int slot);

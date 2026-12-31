@@ -15,8 +15,13 @@ internal sealed partial class GltfImport
         var skinList=Items("skins");skins.I(skinList.Length);var jointCounts=new int[skinList.Length];for(int idx=0;idx<skinList.Length;idx++){var sk=skinList[idx];var joints=Array(sk,"joints").Select(x=>x.GetInt32()).ToArray();if(joints.Length<1||joints.Length>256||joints.Distinct().Count()!=joints.Length||joints.Any(x=>(uint)x>=ns.Length))throw new InvalidDataException("Skin joint limit/reference.");jointCounts[idx]=joints.Length;skins.I(joints.Length);var matrices=sk.TryGetProperty("inverseBindMatrices",out var ib)?Access(ib.GetInt32(),"MAT4"):Enumerable.Range(0,joints.Length).Select(_=>new float[]{1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1}).ToArray();if(matrices.Length!=joints.Length)throw new InvalidDataException("Inverse bind count.");for(int j=0;j<joints.Length;j++){skins.I(joints[j]);skins.Floats(matrices[j]);}}
         WriteTextures(textures);var mats=Items("materials");materialRemap=new int[mats.Length+1];var uniqueMaterials=new Dictionary<string,int>(StringComparer.Ordinal);var records=new List<byte[]>();for(int i=0;i<=mats.Length;i++){using var record=new BigWriter();WriteMaterial(record,i==0?default:mats[i-1],i-1);var bytes=record.Data;string key=System.Convert.ToHexString(bytes);if(!uniqueMaterials.TryGetValue(key,out int id)){id=records.Count;uniqueMaterials.Add(key,id);records.Add(bytes);}materialRemap[i]=id;}materials.I(records.Count);foreach(var bytes in records)materials.Bytes(bytes);
         var primitives=new List<byte[]>();var meshList=Items("meshes");foreach(int i in active.Order())if(ns[i].TryGetProperty("mesh",out var mid)){int mesh=mid.GetInt32();if((uint)mesh>=meshList.Length)throw new InvalidDataException("Mesh reference.");if(meshList[mesh].TryGetProperty("weights",out _)||ns[i].TryGetProperty("weights",out _))throw new InvalidDataException("Morph weights unsupported.");foreach(var prim in Array(meshList[mesh],"primitives"))primitives.Add(Primitive(prim,i,Int(ns[i],"skin",-1),jointCounts,mats));}
-        if(primitives.Count==0||primitives.Count>4096)throw new InvalidDataException("Model requires 1..4096 primitives.");meshes.I(primitives.Count);foreach(var p in primitives)meshes.Bytes(p);WriteClips(clips,ns);
-        return Package.Write([nodes.Data,meshes.Data,materials.Data,textures.Data,skins.Data,clips.Data], options.CompileGxMaterials ? 2u : 1u);
+        if(primitives.Count==0||primitives.Count>4096)throw new InvalidDataException("Model requires 1..4096 primitives.");meshes.I(primitives.Count);foreach(var p in primitives)
+        {
+            if(options.CompactGeometry)CompactGeometry.Write(meshes,p);
+            else meshes.Bytes(p);
+        }
+        WriteClips(clips,ns);
+        return Package.Write([nodes.Data,meshes.Data,materials.Data,textures.Data,skins.Data,clips.Data], options.CompactGeometry ? 3u : options.CompileGxMaterials ? 2u : 1u);
     }
     // glTF mode 5/6 winding follows triangle strips/fans; skip degenerate triangles.
     private static int[] Triangulate(int[] source,int mode)

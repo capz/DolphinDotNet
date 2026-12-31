@@ -189,13 +189,13 @@ int dnd_model_draw_material(int token,DndArray *transform,int tex,int secondary,
     for(unsigned first=0;first<mesh->indices;){
       unsigned count=mesh->indices-first;if(count>768)count=768;
       for(unsigned j=0;j<count;j++){
-        unsigned index=dnd_model_u32(mesh->index+(first+j)*4);const unsigned char *src=mesh->data+index*80;
+        unsigned index=dnd_mesh_index(mesh,first+j);const unsigned char *src=dnd_mesh_vertex(mesh,index);
         DndDrawVertex *v=&vertices[j];float values[6];
         if(mesh->skin>=0)memcpy(values,in->vertices[mi]+index*6,24);
-        else for(int c=0;c<6;c++)values[c]=dnd_model_f32(src+c*4);
+        else dnd_mesh_pose(mesh,src,values);
         v->x=values[0];v->y=values[1];v->z=values[2];v->nx=values[3];v->ny=values[4];v->nz=values[5];
-        v->u=dnd_model_f32(src+24);v->v=dnd_model_f32(src+28);v->color=0;
-        for(int c=0;c<4;c++)v->color=(v->color<<8)|(uint32_t)(fminf(1,fmaxf(0,dnd_model_f32(src+32+c*4)))*255);
+        v->u=dnd_mesh_uv(mesh,src,0);v->v=dnd_mesh_uv(mesh,src,1);v->color=0;
+        for(int c=0;c<4;c++)v->color=(v->color<<8)|(uint32_t)(fminf(1,fmaxf(0,dnd_mesh_color(mesh,src,c)))*255);
       }
       dnd_draw_backend_vertices(vertices,(int)count,0x90,tex?&base:NULL,&material,object);first+=count;
     }
@@ -356,7 +356,7 @@ static int draw_model_selected(DndInstance *in,const float world[16],const DndDr
 #endif
 #if defined(DND_GAMECUBE_STORAGE) || defined(DND_MODEL_GX_TEST)
     bool custom_scene=dnd_draw_backend_scene_active();
-    if(!authored&&indexed_model(mesh,mat,normal,custom_scene,anim!=NULL,mesh->skin>=0?in->vertices[mi]:NULL,bindings))continue;
+    if(!authored&&indexed_model(mesh,mat,mv,normal,custom_scene,anim!=NULL,mesh->skin>=0?in->vertices[mi]:NULL,bindings))continue;
     // A preceding mesh may have used indexed/register-color descriptors.
     GX_ClearVtxDesc();GX_SetVtxDesc(GX_VA_POS,GX_DIRECT);GX_SetVtxDesc(GX_VA_CLR0,GX_DIRECT);GX_SetVtxDesc(GX_VA_TEX0,GX_DIRECT);
     model_batch_vertex_ready=false;
@@ -378,14 +378,13 @@ static int draw_model_selected(DndInstance *in,const float world[16],const DndDr
       GX_Begin(GX_TRIANGLES, GX_VTXFMT0, (u16)count);
       dnd_performance_add_draw(first==0?bindings:0);
       for (unsigned j = 0; j < count; j++) {
-        unsigned vertex = dnd_model_u32(mesh->index + (first + j) * 4);
-        const unsigned char *src = mesh->data + vertex * 80;
+        unsigned vertex = dnd_mesh_index(mesh,first+j);
+        const unsigned char *src = dnd_mesh_vertex(mesh,vertex);
         float v[6];
         if (mesh->skin >= 0)
           memcpy(v, in->vertices[mi] + vertex * 6, 24);
         else
-          for (int c = 0; c < 6; c++)
-            v[c] = dnd_model_f32(src + c * 4);
+          dnd_mesh_pose(mesh,src,v);
         float shade = 1;
         if (!(mat->mode & 2)&&!custom_scene) {
           float n[3];
@@ -397,14 +396,14 @@ static int draw_model_selected(DndInstance *in,const float world[16],const DndDr
         }
         u8 color[4];
         for (int c = 0; c < 4; c++) {
-          float value = dnd_model_f32(src + 32 + c * 4) * (authored?(anim?anim[c+1]:1):mat->color[c]) *
+          float value = dnd_mesh_color(mesh,src,c) * (authored?(anim?anim[c+1]:1):mat->color[c]) *
                         (c < 3 ? shade : 1);
           color[c] = (u8)(fminf(1, fmaxf(0, value)) * 255);
         }
         GX_Position3f32(v[0], v[1], v[2]);
         if(authored||(custom_scene&&!(mat->mode&2)))GX_Normal3f32(v[3],v[4],v[5]);
         GX_Color4u8(color[0], color[1], color[2], color[3]);
-        float tex_u=dnd_model_f32(src+24),tex_v=dnd_model_f32(src+28);
+        float tex_u=dnd_mesh_uv(mesh,src,0),tex_v=dnd_mesh_uv(mesh,src,1);
         if(anim) {
           float su=anim[5]*tex_u+anim[6]*tex_v+anim[7];
           float sv=anim[8]*tex_u+anim[9]*tex_v+anim[10];

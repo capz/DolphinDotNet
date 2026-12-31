@@ -10,7 +10,8 @@ internal sealed class BigWriter : IDisposable
     public void F(float value) { if (!float.IsFinite(value)) throw new InvalidDataException("Non-finite model scalar."); I(BitConverter.SingleToInt32Bits(value)); }
     public void Floats(IEnumerable<float> values) { foreach (var v in values) F(v); }
     public void Name(string value) { var b = Encoding.UTF8.GetBytes(value); if (b.Length > 63 || value.Contains('\0')) throw new InvalidDataException("Asset name exceeds 63 UTF-8 bytes: " + value); stream.Write(b); stream.Write(new byte[64-b.Length]); }
-    public void Bytes(byte[] value) => stream.Write(value);
+    public void Bytes(ReadOnlySpan<byte> value) => stream.Write(value);
+    public void Align32() { while((stream.Length&31)!=0)stream.WriteByte(0); }
     public byte[] Data => stream.ToArray();
     public void Dispose() => stream.Dispose();
 }

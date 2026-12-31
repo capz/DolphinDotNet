@@ -1,13 +1,65 @@
+/* A separate VAT keeps the regular float descriptors intact. Let GX fetch
+ * authored colours, millimetres and normalized UVs without a staging mesh. */
+#if !defined(DND_INDEXED_MODELS) || DND_INDEXED_MODELS
+static bool indexed_compact(const DndMesh *mesh,const DndMaterial *material,
+                            const float mv[16],const float *skin,unsigned bindings) {
+  if (material->combiner) return false;
+  for (int c=0;c<4;c++) if (material->color[c]!=1) return false;
+  bool mm=mesh->stride==16, textured=material->texture>=0;
+  dnd_draw_backend_mesh_changed();
+  model_batch_vertex_ready=false;
+  GX_ClearVtxDesc();
+  GX_InvVtxCache();
+  GX_SetChanCtrl(GX_COLOR0A0,GX_DISABLE,GX_SRC_REG,GX_SRC_VTX,GX_LIGHTNULL,GX_DF_NONE,GX_AF_NONE);
+  if (mm) {
+    Mtx matrix;
+    for (int r=0;r<3;r++) for (int c=0;c<4;c++)
+      matrix[r][c]=mv[4*c+r]*(c==3?1.f:.001f);
+    GX_LoadPosMtxImm(matrix,GX_PNMTX0);
+  }
+  GX_SetVtxDesc(GX_VA_POS,GX_INDEX16);
+  GX_SetVtxAttrFmt(GX_VTXFMT1,GX_VA_POS,GX_POS_XYZ,mm?GX_S16:GX_F32,0);
+  GX_SetArray(GX_VA_POS,skin?(void*)skin:(void*)mesh->data,skin?24:mesh->stride);
+  GX_SetVtxDesc(GX_VA_CLR0,GX_INDEX16);
+  GX_SetVtxAttrFmt(GX_VTXFMT1,GX_VA_CLR0,GX_CLR_RGBA,GX_RGBA8,0);
+  GX_SetArray(GX_VA_CLR0,(void*)(mesh->data+(mm?12:20)),mesh->stride);
+  if (textured) {
+    Mtx uv={{1.f/65535,0,0,0},{0,1.f/65535,0,0},{0,0,1,0}};
+    GX_LoadTexMtxImm(uv,GX_TEXMTX9,GX_MTX2x4);
+    GX_SetTexCoordGen(GX_TEXCOORD0,GX_TG_MTX2x4,GX_TG_TEX0,GX_TEXMTX9);
+    GX_SetVtxDesc(GX_VA_TEX0,GX_INDEX16);
+    GX_SetVtxAttrFmt(GX_VTXFMT1,GX_VA_TEX0,GX_TEX_ST,GX_U16,0);
+    GX_SetArray(GX_VA_TEX0,(void*)(mesh->data+(mm?8:16)),mesh->stride);
+  }
+  for(unsigned first=0;first<mesh->indices;){
+    unsigned count=mesh->indices-first;if(count>65535)count=65535;
+    GX_Begin(GX_TRIANGLES,GX_VTXFMT1,(u16)count);
+    dnd_performance_add_draw(first==0?bindings:0);
+    for(unsigned j=0;j<count;j++){
+      u16 index=(u16)dnd_mesh_index(mesh,first+j);
+      GX_Position1x16(index);GX_Color1x16(index);
+      if(textured)GX_TexCoord1x16(index);
+    }
+    GX_End();first+=count;
+  }
+  if (textured) GX_SetTexCoordGen(GX_TEXCOORD0,GX_TG_MTX2x4,GX_TG_TEX0,GX_IDENTITY);
+  return true;
+}
+#endif
+
 /* Static uniform-color models can point GX directly at immutable big-endian
  * DNMD attributes (80-byte stride). No expanded copy or per-frame allocation.
  * Evaluated skin buffers provide native position/normal pairs at stride 24.
  * Keep the direct path for animated UV/color channels, nonuniform
  * colors, non-unit normals and lit nonuniform/sheared transforms. */
 static bool indexed_model(const DndMesh *mesh,const DndMaterial *material,
-                          const float normal[16],bool custom_scene,bool animated,const float *skin,unsigned bindings) {
+                          const float mv[16],const float normal[16],bool custom_scene,bool animated,const float *skin,unsigned bindings) {
 #if !defined(DND_INDEXED_MODELS) || DND_INDEXED_MODELS
   bool lit=!(material->mode&2);
-  if(!indexed_models_enabled||(mesh->skin>=0&&!skin)||mesh->vertices>65536||!mesh->uniform_color||animated||custom_scene)return false;
+  if(!indexed_models_enabled||(mesh->skin>=0&&!skin)||mesh->vertices>65536||animated||custom_scene)return false;
+  if(mesh->stride && mesh->stride!=80)
+    return !lit && indexed_compact(mesh,material,mv,skin,bindings);
+  if(!mesh->uniform_color)return false;
   float scale=1;
   if(lit){
     if(!skin&&!mesh->unit_normals)return false; /* Evaluated skin normals are normalized. */
@@ -58,13 +110,13 @@ static bool indexed_model(const DndMesh *mesh,const DndMaterial *material,
     GX_Begin(GX_TRIANGLES,GX_VTXFMT0,(u16)count);
     dnd_performance_add_draw(first==0?bindings:0);
     for(unsigned j=0;j<count;j++){
-      u16 index=(u16)dnd_model_u32(mesh->index+(first+j)*4);
+      u16 index=(u16)dnd_mesh_index(mesh,first+j);
       GX_Position1x16(index);if(lit)GX_Normal1x16(index);if(textured)GX_TexCoord1x16(index);
     }
     GX_End();first+=count;
   }
   return true;
 #else
-  (void)mesh;(void)material;(void)normal;(void)custom_scene;(void)animated;(void)skin;(void)bindings;return false;
+  (void)mv;(void)mesh;(void)material;(void)normal;(void)custom_scene;(void)animated;(void)skin;(void)bindings;return false;
 #endif
 }

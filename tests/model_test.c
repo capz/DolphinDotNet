@@ -422,6 +422,46 @@ int main(int argc, char **argv) {
   DndTexture *cmpr = dnd_model_find(compressed, false)->texture;
   assert(cmpr->format == 14 && cmpr->size == 32 && cmpr->width == 4);
   assert(!dnd_model_dispose(compressed));
+  int mixed=load("sd:/mixed-v3.dndmodel");
+  DndModel *group=dnd_model_find(mixed,false);
+  assert(group->meshes==3);
+  for(unsigned i=0;i<3;i++){
+    DndMesh *part=&group->mesh[i];
+    assert(part->stride==(i==0?24:i==1?16:80) && part->small_indices);
+    assert(((uintptr_t)part->data&31)==0 && dnd_mesh_index(part,2)==2);
+    const unsigned char *v=dnd_mesh_vertex(part,1);
+    float pose[6];dnd_mesh_pose(part,v,pose);
+    near(pose[0],1);near(pose[i==1?4:5],1);near(dnd_mesh_uv(part,v,0),i==2?2:1);
+  }
+  assert(!dnd_model_dispose(mixed));
+  int compact = load("sd:/animated-v3.dndmodel");
+  DndMesh *packed = dnd_model_find(compact,false)->mesh;
+  assert(packed->stride==32 && packed->small_indices && dnd_mesh_index(packed,2)==2);
+  DndModel *skin_package=dnd_model_find(compact,false);
+  unsigned char *bad=malloc(skin_package->length);
+  assert(bad);
+  for(unsigned test=0;test<7;test++){
+    memcpy(bad,skin_package->package,skin_package->length);
+    unsigned char *section=bad+dnd_model_u32(bad+36);
+    unsigned size=dnd_model_u32(bad+40);
+    switch(test){
+      case 0: put(section+48,24);break; /* skinned mesh with static layout */
+      case 1: put(section+48,33);break;
+      case 2: section[64+24]=255;break; /* joint */
+      case 3: memset(section+64+28,0,4);break; /* weights */
+      case 4: section[size-1]=3;break; /* out-of-range index */
+      case 5: put(bad+40,--size);break;
+      case 6: put(section+64,0x7f800000);break;
+    }
+    put(bad+44,dnd_model_hash(section,size));
+    assert(!dnd_model_begin_data(bad,skin_package->length,65536));
+  }
+  free(bad);
+  int player = dnd_model_instance(compact, 64*1024);
+  float pose[6];
+  assert(player && !dnd_model_play(player,0,0,0) && !dnd_model_control(player,0,.5f));
+  assert(!dnd_model_vertex(player,0,0,pose) && fabsf(pose[0]-.5f)<.003f);
+  assert(!dnd_model_instance_dispose(player) && !dnd_model_dispose(compact));
   int m = load("sd:/animated.dndmodel"),
       a = dnd_model_instance(m, 4 * 1024 * 1024),
       b = dnd_model_instance(m, 4 * 1024 * 1024);

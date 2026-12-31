@@ -216,7 +216,7 @@ static void name(Reader *r, char out[64]) {
 }
 static bool validate(DndModel *m, unsigned char *package, bool restoring) {
   if (m->length < 160 || dnd_model_u32(package) != 0x444e444d ||
-      (dnd_model_u32(package + 4) != 1 && dnd_model_u32(package + 4) != 2) ||
+      (dnd_model_u32(package + 4) < 1 || dnd_model_u32(package + 4) > 3) ||
       dnd_model_u32(package + 8) != m->length ||
       dnd_model_u32(package + 12) != 6)
     return false;
@@ -233,6 +233,7 @@ static bool validate(DndModel *m, unsigned char *package, bool restoring) {
     r[i] = (Reader){package + off, package + off + len, true};
     last = off + len;
   }
+  const unsigned char *geometry=r[1].p;
   unsigned counts[6];
   unsigned limits[6] = {1024, 4096, 4097, 4096, 1024, 256};
   for (unsigned i = 0; i < 6; i++) {
@@ -304,7 +305,7 @@ static bool validate(DndModel *m, unsigned char *package, bool restoring) {
     mat->cutoff = scalar(&r[2]);
     mat->two = (int)number(&r[2]);
     mat->secondary = -1;mat->combiner=0;
-    if(dnd_model_u32(package+4)==2){mat->secondary=(int)number(&r[2]);mat->combiner=(int)number(&r[2]);}
+    if(dnd_model_u32(package+4)>=2){mat->secondary=(int)number(&r[2]);mat->combiner=(int)number(&r[2]);}
     if(mat->secondary < -1 || mat->secondary >= (int)m->textures ||
        mat->combiner<0 || mat->combiner>2 ||
        ((mat->combiner==0)!=(mat->secondary==-1)))return false;
@@ -394,11 +395,25 @@ static bool validate(DndModel *m, unsigned char *package, bool restoring) {
         mesh->vertices > 1000000 || !mesh->indices || mesh->indices > 3000000 ||
         mesh->indices % 3)
       return false;
-    mesh->data = r[1].p;
+    bool compact = dnd_model_u32(package+4)==3;
+    unsigned stride = compact ? number(&r[1]) : 80;
+    if (stride!=80 && !((stride==16 || stride==24) && mesh->skin<0) &&
+        !(stride==32 && mesh->skin>=0)) return false;
+    mesh->stride = (unsigned char)stride;
+    mesh->small_indices = compact && mesh->vertices<=65536;
+    if (compact) take(&r[1], (32-((unsigned)(r[1].p-geometry)&31))&31);
+    mesh->data = take(&r[1], stride*mesh->vertices);
+    mesh->index = take(&r[1], (mesh->small_indices?2:4)*mesh->indices);
+    if (!r[1].ok) return false;
     mesh->uniform_color = mesh->unit_normals = true;
     for (unsigned v = 0; v < mesh->vertices; v++) {
-      float attributes[12], weights[4];
-      floats(&r[1], attributes, 12);
+      const unsigned char *p = dnd_mesh_vertex(mesh,v);
+      float attributes[6];
+      dnd_mesh_pose(mesh,p,attributes);
+      for(int c=0;c<6;c++) if(!isfinite(attributes[c])) return false;
+      for(int c=0;c<2;c++) if(!isfinite(dnd_mesh_uv(mesh,p,c))) return false;
+      if ((stride==24 || stride==32) &&
+          (p[12]==128 || p[13]==128 || p[14]==128)) return false;
       float normal_length=attributes[3]*attributes[3]+attributes[4]*attributes[4]+attributes[5]*attributes[5];
       /* Zero normals produce ambient-only lighting in both paths. Several
        * exporters use them on degenerate faces; do not reject an otherwise
@@ -406,28 +421,25 @@ static bool validate(DndModel *m, unsigned char *package, bool restoring) {
       bool zero_normal=attributes[3]==0&&attributes[4]==0&&attributes[5]==0;
       if(!zero_normal&&fabsf(normal_length-1)>0.0001f)mesh->unit_normals=false;
       for(int c=0;c<4;c++){
-        float color=attributes[8+c];
+        float color=dnd_mesh_color(mesh,p,c);
+        if(!isfinite(color))return false;
         if(v==0)mesh->color[c]=color;
         if(color!=mesh->color[c]||color<0||color>1)mesh->uniform_color=false;
       }
-      unsigned joints[4];
-      for (int j = 0; j < 4; j++)
-        joints[j] = number(&r[1]);
-      floats(&r[1], weights, 4);
+      if (stride==16 || stride==24) continue;
       float sum = 0;
       for (int j = 0; j < 4; j++) {
-        if (weights[j] < 0 ||
-            (mesh->skin >= 0 &&
-             joints[j] >= (unsigned)m->skin[mesh->skin].count))
+        float weight=dnd_mesh_weight(mesh,p,j);
+        if (!isfinite(weight) || weight < 0 ||
+            (mesh->skin >= 0 && dnd_mesh_joint(mesh,p,j) >= (unsigned)m->skin[mesh->skin].count))
           return false;
-        sum += weights[j];
+        sum += weight;
       }
       if (mesh->skin >= 0 && (sum < 0.99f || sum > 1.01f))
         return false;
     }
-    mesh->index = r[1].p;
     for (unsigned j = 0; j < mesh->indices; j++)
-      if (number(&r[1]) >= mesh->vertices)
+      if (dnd_mesh_index(mesh,j) >= mesh->vertices)
         return false;
   }
   for (unsigned i = 0; i < m->clips; i++) {

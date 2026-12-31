@@ -42,6 +42,16 @@ int main(void)
     assert(topology.island[0] == 0 && topology.island[1] == 0);
     dnd_model_uv_free(&topology);
 
+    unsigned char packed[64]={0},shorts[12]={0};
+    for (unsigned i=0;i<4;i++) packed[i*16+1]=(unsigned char)i;
+    for (unsigned i=0;i<6;i++) shorts[2*i+1]=(unsigned char)ids[i];
+    assert(!dnd_model_uv_build_layout(packed,4,16,shorts,6,2,&topology));
+    assert(topology.islands==1 && topology.edges==4);
+    dnd_model_uv_free(&topology);
+    assert(dnd_model_uv_build_layout(packed,4,12,shorts,6,2,&topology)<0);
+    shorts[1]=4;
+    assert(dnd_model_uv_build_layout(packed,4,16,shorts,6,2,&topology)<0);
+
     /* Duplicate endpoints with split normals and signed zero still join. */
     vertex(data, 4, -0.0f, 0, 0, -0.0f);
     vertex(data, 5, 1, 1, 1, 1);
