@@ -569,7 +569,9 @@ internal static class ValueIrImporter
     private static CilStackKind ArgumentKind(MethodModel method,int index,CilStackAnalysis analysis,CilInstruction instruction)
     {
         if(method.Abi is not { } abi)return ResultKind(analysis,instruction);
-        if(!method.IsStatic){if(index==0)return CilStackKind.ObjectReference;index--;}
+        // The analyzed receiver is a managed pointer for every value type,
+        // including empty structs whose payload size can be zero in metadata.
+        if(!method.IsStatic){if(index==0)return ResultKind(analysis,instruction);index--;}
         return index>=0&&index<abi.Parameters.Count?abi.Parameters[index]:ResultKind(analysis,instruction);
     }
 

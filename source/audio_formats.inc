@@ -927,6 +927,8 @@ unsigned dnd_audio_decode(DndAudioDecoder *d, uint8_t *out, unsigned frames) {
     return 0;
   unsigned produced = 0;
   const DndAudioSource *s = d->source;
+  if (s->render)
+    return s->render(s->context, out, frames);
   while (produced < frames) {
     if (d->loop && d->state.position == d->loop_end) {
       if (!d->saved) {

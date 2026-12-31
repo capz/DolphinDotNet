@@ -92,8 +92,12 @@ peer close-notify, so cancellation never blocks on TLS shutdown.
 Relative and scheme-relative redirects retain HTTPS. Cross-origin redirects
 (including scheme or effective-port changes) drop authorization/cookie headers.
 HTTPS-to-HTTP redirects fail. No application request bytes are sent until the
-TLS handshake and server verification succeed. Existing Connection: close,
-response buffering and body/header limits remain in force.
+TLS handshake and server verification succeed. HTTP/1.1 requests allow the peer
+to keep the connection open while the complete framed response is consumed. The
+SDK still owns one connection per response and closes it at the content-length
+or final chunk boundary, on disposal, cancellation or failure. Close-delimited
+bodies still finish at peer EOF. There is no connection pooling. Response
+buffering and body/header limits remain in force.
 
 ## Validation
 
@@ -116,3 +120,37 @@ LTO, and passed DOL section validation.
 Physical GameCube/BBA interoperability, provisioning and full-scene performance
 remain separate hardware acceptance checks. Host TLS success does not prove the
 quality of an application's entropy/time inputs or real-console compatibility.
+
+## Nonblocking TLS streams
+
+`Dolphin.Network.TlsStream.ConnectAsync(hostname, port, cancellationToken)` opens
+an authenticated TLS connection using the same explicit trust roots, fresh
+entropy, clock checks and HTTP/1.1 ALPN as HTTPS. It owns and closes its socket.
+It does not expose the socket or allow certificate validation to be bypassed.
+Connection setup uses the runtime's normal cancellation and deadline handling.
+
+`TryRead(buffer, offset, count)` and `TryWrite(buffer, offset, count)` use
+caller-owned arrays, allocate no task/result per poll and return `-1` when the
+operation would block. Reads return zero at EOF; writes can accept a shorter
+range. Retry a would-block write with the identical, unmodified range. Dispose
+closes the connection and subsequent I/O fails. Reads, writes and the native
+TLS step still need application frame/time budgets. Applications supply HTTP
+upgrade/WebSocket framing or another HTTP/1.1 application protocol themselves.
+
+The HTTPS native/AOT fixtures exercise the stream's fragmented response, short
+I/O, EOF, cancellation, disposal and hostname-validation failure in addition
+to the shared TLS provider's trust and certificate-time acceptance tests.
+
+`TlsStream.FillRandom(buffer, offset, count)` fills at most 256 caller-owned
+bytes from the already seeded TLS cryptographic DRBG. Use it for upgrade nonces
+and unpredictable WebSocket masks; pool small draws. The existing bounded DRBG
+reseed interval still applies. Exhaustion fails closed: dispose connections,
+collect fresh platform entropy and reconfigure before reconnecting. This API
+never manufactures replacement entropy or changes certificate validation.
+
+`TlsConfiguration.LastErrorCode` exposes the existing native provider's last
+numeric error for diagnostics. Successful initialization clears it to zero;
+provider failures record a negative code. Read it immediately after failure,
+before another TLS operation can replace this process-wide value. It contains
+no credentials, certificate contents or application payloads and does not
+change validation, cancellation or retry behavior.

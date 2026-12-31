@@ -39,12 +39,22 @@ public sealed partial class Draw2D
                 if((d.Flip&SpriteFlip.Horizontal)!=0){u+=du;du=-du;}if((d.Flip&SpriteFlip.Vertical)!=0){v+=dv;dv=-dv;}
                 float c=1,s=0;if(d.RotationDegrees!=0){float a=d.RotationDegrees*.01745329252f;c=(float)Math.Cos(a);s=(float)Math.Sin(a);}
                 float l=-d.Origin.X,top=-d.Origin.Y,right=l+d.Destination.Width,bottom=top+d.Destination.Height,x=d.Destination.X+d.Origin.X,y=d.Destination.Y+d.Origin.Y;
-                SpriteVertex(i,0,x+l*c-top*s,y+l*s+top*c,u,v);SpriteVertex(i,1,x+right*c-top*s,y+right*s+top*c,u+du,v);SpriteVertex(i,2,x+right*c-bottom*s,y+right*s+bottom*c,u+du,v+dv);
-                SpriteVertex(i,3,x+l*c-top*s,y+l*s+top*c,u,v);SpriteVertex(i,4,x+right*c-bottom*s,y+right*s+bottom*c,u+du,v+dv);SpriteVertex(i,5,x+l*c-bottom*s,y+l*s+bottom*c,u,v+dv);
+                StageSprite(i,x,y,l,top,right,bottom,c,s,u,v,du,dv);
                 spriteTextures[i]=t.Token;spriteColors[i]=unchecked((int)d.Color.Packed);
             }
-            if(effect!=null)effect.Check();GraphicsDevice.Check(NativeGraphics.CanvasSprites(token,spriteTextures,spriteVertices,spriteColors,n),"Invalid sprite range or effect.");
+            SubmitSprites(n);
         }
+    }
+    private void SubmitSprites(int count)
+    {
+        if(effect!=null)effect.Check();
+        GraphicsDevice.Check(NativeGraphics.CanvasSprites(token,spriteTextures,spriteVertices,spriteColors,count),"Invalid sprite range or effect.");
+    }
+    private void StageSprite(int i,float x,float y,float l,float top,float right,float bottom,
+                             float c,float s,float u,float v,float du,float dv)
+    {
+        SpriteVertex(i,0,x+l*c-top*s,y+l*s+top*c,u,v);SpriteVertex(i,1,x+right*c-top*s,y+right*s+top*c,u+du,v);SpriteVertex(i,2,x+right*c-bottom*s,y+right*s+bottom*c,u+du,v+dv);
+        SpriteVertex(i,3,x+l*c-top*s,y+l*s+top*c,u,v);SpriteVertex(i,4,x+right*c-bottom*s,y+right*s+bottom*c,u+du,v+dv);SpriteVertex(i,5,x+l*c-bottom*s,y+l*s+bottom*c,u,v+dv);
     }
     private void SpriteVertex(int sprite,int index,float x,float y,float u,float v)
     {if(cameraActive){float px=x;x=cameraMatrix[0]*px+cameraMatrix[2]*y+cameraMatrix[4];y=cameraMatrix[1]*px+cameraMatrix[3]*y+cameraMatrix[5];}int at=sprite*24+index*4;spriteVertices[at]=x;spriteVertices[at+1]=y;spriteVertices[at+2]=u;spriteVertices[at+3]=v;}

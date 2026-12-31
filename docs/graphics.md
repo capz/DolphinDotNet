@@ -124,13 +124,61 @@ or delegate is required. `DrawCalls` and `Flushes` expose the last batch counts.
 
 ```
 dnd-assets texture INPUT.png OUTPUT.dndtex
-dnd-assets font ATLAS.png OUTPUT.dndfont CELL_WIDTH CELL_HEIGHT [FIRST_CHARACTER] [CHARACTERS]
+dnd-assets font ATLAS.png OUTPUT.dndfont CELL_WIDTH CELL_HEIGHT [FIRST_CHARACTER] [CHARACTERS] [--format rgba8|ia4]
 ```
 
-PNG/JPEG decoding stays in the desktop tool. Textures are padded with transparent
-pixels to GX 4x4 tiles and packed as AR/GB planes. Fonts use a fixed-cell atlas
-with consecutive characters, defaulting to 32–127. The converter writes RGBA8;
-external tools may supply other supported DNTX formats.
+PNG/JPEG decoding stays in the desktop tool. Font conversion defaults to `--format auto`.
+If every visible pixel is white, the converter stores a tintable IA4 mask.
+Colored atlases retain RGBA8. Force `--format rgba8` for full 8-bit alpha. Fonts use a fixed-cell atlas with
+consecutive characters, defaulting to 32–127.
+
+For tintable text, use a transparent PNG with glyph coverage in its alpha channel.
+`--format ia4` ignores RGB, rounds alpha to 16 levels and uses white intensity.
+An opaque background will render as a solid rectangle. The converter pads to GX
+8×4 tiles with transparent white. A 128×72 atlas of 96 glyphs at 8×12 costs
+9 KiB in IA4 or 36 KiB in RGBA8, excluding the 64 bytes of package headers.
+
+```sh
+dnd-assets font ui.png ui.dndfont 8 12 --format ia4
+```
+
+### Drawing text
+
+```csharp
+using var body = Font.FromSystem();
+using var title = await Font.LoadAsync("sd:/title.dndfont");
+using var ui = new Draw2D(GraphicsDevice.Default, new Draw2DOptions { SpriteCapacity = 32 });
+using var label = new TextLayout(title, "WELCOME", 320, TextAlignment.Center);
+// Inside a device frame
+ui.Begin();
+label.Draw(ui, new Vector2(160, 32), Color32.White);
+ui.DrawText(body, "Press Start", new Vector2(40, 100), Color32.White);
+ui.End();
+```
+
+Load between frames. The loader reads the embedded texture directly from
+the package. `Font.FromAramAsync` reads a DNFT package in caller-owned ARAM.
+`Font.FromAlpha` packs row-major coverage into a fixed-cell IA4 texture.
+These factories own their textures. Use `Share()` for independently disposable
+handles to the same pages and metrics. The last handle releases owned textures.
+
+`Font.FromTexture` borrows a fixed grid. `Font.FromAtlas` borrows pages and
+copies a table of `FontGlyph` entries. Embedded PNG masks can be loaded
+as IA4 pages using `Texture2D.FromPngAlpha` before calling either factory. Supply one source rectangle, pen offset,
+advance, scale and page number per character. Leave gaps at default for
+fallback to `?`. Use an empty rectangle with a positive advance for a space.
+Dispose borrowed textures after the last user. `NativeBytes` counts page
+payloads per font. Use `GraphicsDevice.NativeBytes` for total device allocation.
+
+Immediate drawing reuses the draw context's sprite buffers in input order.
+Use `visibleCharacters` for progressive text and `stretch` for horizontal
+scaling. For frequently updated numbers, `MeasureAscii` and the byte array
+`DrawText` overload accept a buffer and a length without creating a string. Rotation uses degrees around
+an origin given in scaled pixels relative to the draw position. A retained
+`TextLayout` stores geometry for adjacent page runs and borrows its font.
+Dispose it first. Measurement, layout and drawing use the same advances,
+four spaces per tab and LF line breaks. CR is ignored.
+See also the [shared firmware font](platform-font.md).
 
 Both package headers use **little-endian** 32-bit integers; native pixel payloads
 retain GX byte order. DNTX is 32 bytes: ASCII `DNTX`, version=1, GX format, width,

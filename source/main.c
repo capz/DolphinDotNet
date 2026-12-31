@@ -1,4 +1,4 @@
-#include "dnd_ipl_player.h"
+#include "dnd_platform_player.h"
 #include "dnd_runtime_features.h"
 #include "dnd_platform.h"
 #include "dnd_managed.h"
@@ -51,8 +51,8 @@ int main(int argc,char **argv) {
 #endif
 
     intptr_t managed_result=dnd_aot_entry(&heap);
-#ifdef DND_IPL_AUDIO
-    dnd_ipl_player_shutdown();
+#ifdef DND_PLATFORM_AUDIO
+    dnd_platform_player_shutdown();
 #endif
 #ifdef DND_FEATURE_AUDIO
     dnd_audio_shutdown();

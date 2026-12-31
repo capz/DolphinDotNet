@@ -55,6 +55,12 @@ if (Storage.Mount(StorageDevice.SdSerialPort2))
 | MemoryCardSlotA / MemoryCardSlotB | Separate MemoryCard API; no filesystem path |
 | GcLoader | gcloader:/ (GC Loader SD via libogc2 `__io_gcode`, when firmware exposes sectors) |
 
+`Storage.GetMountedMedia(device)` reports the block interface for an active mount.
+The libogc2 SD getters can select MMCE in Slot A, Slot B or Serial Port 2, and
+the Slot A interface can select an SD2SP1 adapter. These devices keep their
+filesystem paths. Use the reported media type when the physical adapter affects
+boot or device labeling. Writability depends on the medium and firmware.
+
 SD mounts register VFAT/exFAT and select the first mountable partition, with four cache pages of eight sectors (about 16 KiB per device). Mount returns false when no supported medium/filesystem can mount; it never formats media. ISO9660 uses its own pathname limits. `Storage.Mount(DvdDrive)` retains ISO9660 behavior. Use `Storage.MountDisc(DiscFormat.Fst)` for original GameCube discs, or `MountDisc(DiscFormat.Iso9660)` explicitly; unmount before changing formats. FST validates the disc magic, entry tree, names and data ranges and exposes files/directories through a read-only devoptab. GC Loader block filesystems remain outside this backend. Memory-card enums cannot be passed to Storage.GetPath or ordinary Directory operations.
 
 ### Files beside a launched application
@@ -473,6 +479,87 @@ Replacement, including physical allocation resizing, first writes and verifies a
 
 The journal is reserved and never appears as a logical save. Replacement needs enough free space and an extra directory entry to stage the new save while retaining the old allocation. Full/removable media can prevent completion; the journal remains for retry. Formatting and general corrupted-save repair are outside this API.
 
+### Device and container serials
+
+Serials are metadata of the current card device and formatted card container,
+independent of a game's save contents. `MemoryCardIdentity(gameCode,companyCode)`
+still selects game ownership; it is not a device or container serial.
+
+Both `MemoryCard` and `MemoryCardManager` provide:
+
+| Method | Result | Readiness |
+| --- | --- | --- |
+| `ReadDeviceSerial()` | `MemoryCardFlashId`, preserving all 12 Flash ID bytes | A current card session whose device initialization succeeded |
+| `ReadContainerSerial()` | `ulong`, containing both `CARD_GetSerialNo`-compatible words | A ready formatted card |
+| `ReadSerials()` | Immutable `MemoryCardSerials` with `DeviceSerial` and `ContainerSerial` | A ready formatted card; both values belong to the same current session |
+
+Call reads on the application executor. They use the handle's existing card
+session, without formatting, remounting or changing its game/company scope.
+
+```csharp
+using var card = MemoryCard.Mount(StorageDevice.MemoryCardSlotA,
+    new MemoryCardIdentity("DDNT", "01"));
+MemoryCardSerials serials = card.ReadSerials();
+string deviceHex = serials.DeviceSerial.ToString();
+string containerHex = serials.ContainerSerial.ToString("X16");
+```
+
+`MemoryCardFlashId` is an immutable value type with content equality and
+`==`/`!=` operators. `FromBytes(source,offset)` and `CopyTo(destination,offset)`
+preserve the original 12-byte order; `ToByteArray()` returns an independent copy.
+`ToString()` produces exactly 24 uppercase hexadecimal characters, including
+leading zeros. `Parse`/`TryParse` accept exactly 24 hexadecimal characters in
+either case, without separators or a `0x` prefix. `Parse` throws on malformed
+input; `TryParse` returns false. Store the bytes or this text representation,
+not `GetHashCode()`.
+
+The container serial uses the fixed numeric mapping
+`((ulong)serial1 << 32) | serial2`. Its `"X16"` representation therefore contains
+the first compatible word followed by the second, regardless of host endianness.
+All bits are preserved, including zero-valued identifiers; read errors never
+return a fabricated zero serial.
+
+The game-scoped `MemoryCard` path requires a successful mount. A manager can
+retain a device session for an unformatted/broken or differently encoded card;
+in that state `ReadDeviceSerial()` can succeed while container reads remain
+unavailable:
+
+```csharp
+using var manager = MemoryCardManager.Open(StorageDevice.MemoryCardSlotA);
+MemoryCardFlashId device = manager.ReadDeviceSerial();
+if (manager.IsReady)
+{
+    ulong container = manager.ReadContainerSerial();
+}
+```
+
+Disposed handles throw `ObjectDisposedException`; invalidated card sessions or
+incorrect executor use throw `InvalidOperationException`. An unreadable card,
+unready container or failed native read throws `IOException`. Unsupported
+backends throw `PlatformNotSupportedException`. The native reader validates the
+session before and after the snapshot, so removal cannot successfully return a
+pair from different card sessions. Disposing an old game-scoped handle does not
+release a replacement card's mount.
+
+The device serial comes from the Flash ID established by the current libogc
+card initialization. The slot's SRAM cache is read only within that valid
+session; decoding an image's header is not a substitute for reading the current
+device. The container serial uses the `CARD_GetSerialNo`-compatible XOR of the
+first 32 mounted-header bytes. This also supports libogc2 builds that do not
+export the function itself.
+
+Ordinary saves and moving a card between slots do not alter its serials.
+Formatting normally changes the container serial; the next read observes it,
+while already returned snapshots remain historical values. Copying an individual
+save retains the destination card's serials; copying a complete virtual card
+image also copies its container identity. Reported Flash IDs are not guaranteed
+globally unique across unofficial or emulated cards.
+
+A GameCube build running under Dolphin reads the emulated card's identifiers.
+The desktop file-backed card simulation supports ordinary save operations but
+does not provide hardware serials and throws `PlatformNotSupportedException`
+for these reads. It never derives an ID from a directory path, slot or save data.
+
 ## Cooperative async
 
 See [async runtime and namespace rules](async-runtime.md) for the exact Task subset and a complete pump-driven networking example. Use `System.IO`/`System.Threading.Tasks` for supported standard calls and an alias for `Dolphin.Threading.Tasks.Scheduler`.
@@ -500,3 +587,36 @@ Swiss is an external prerequisite, not bundled by this SDK. It handles NKit,
 ODE selection and game patches; extracting an ISO's DOL alone does not set up
 its disc or boot environment. Test the installed Swiss and GC Loader firmware
 on hardware; host path tests do not establish a successful console handoff.
+
+## Loose ODE files and writable destinations
+
+Use `LaunchContentLocation.AppFallbacks("Games/MyGame")` for the standard
+ordered search. It tries `sd:/`, `cardb:/`, `gcloader:/`, `fldrv:/`,
+`carda:/`, then `wkf:/`. The app chooses the relative directory and validates
+its payload. Explicit launch paths retain their directory. FlippyDrive
+internal flash (`fdffs:/`) requires an explicit path.
+
+| StorageDevice | Root | SDK access |
+|---|---|---|
+| FlippyDrive | `fldrv:/` | Read files by name using the firmware file protocol |
+| FlippyFlash | `fdffs:/` | Read files by name, one firmware handle at a time |
+| WiikeyFusion | `wkf:/` | Read FAT/exFAT sectors on Wiikey or Wasp Fusion |
+
+The FlippyDrive adapter requires firmware 1.0 or later and supports stat,
+open, read, seek and close for individual files up to 2 GiB minus one byte.
+It does not enumerate folders. All three roots retain their Swiss spelling
+in `DiscLauncher.GetSwissImagePath`. Release the physical disc before
+probing ODE storage. Switching to raw card access can change the active
+disc mapping. Hardware testing is still needed for each device.
+
+Use `Storage.MountWritable("sd:/")` for an updater staging root, or
+`Storage.MountWritable("sd:/games")` for an existing destination directory.
+The device and configuration overloads accept an optional relative directory.
+Check `result.Succeeded` and `result.Failure` before staging. DVD, file-backed
+disc images and read-only adapters return `ReadOnly` without mounting.
+On other devices a temporary file is exclusively created, written, closed and
+removed. The result distinguishes unavailable media, missing directories,
+permissions, full media, busy probes and other I/O failures. No space is
+reserved. Keep checking write and commit errors. A failed probe releases a
+newly acquired mount and preserves a borrowed mount. MountInfo.IsReadOnly
+describes the adapter capability, not the current medium's free space or lock.

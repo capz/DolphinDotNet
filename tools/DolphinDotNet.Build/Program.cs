@@ -24,7 +24,7 @@ internal static class Driver
                     "  doctor [--backend Auto|Native|Docker] [--dolphin PATH] [--build-only true]\n" +
                     "  build --assembly DLL --compiler DLL --native-directory DIR --dol DOL --elf ELF --run-config JSON\n" +
                     "        [--backend Auto|Native|Docker] [--dolphin PATH] [--user-directory DIR] [--jobs N]\n" +
-                     "        [--native-features LIST] [--native-sources FILES] [--managed-heap-bytes BYTES] [--sample-controls true|false] [--debug-symbols true|false] [--gdb-transport Off|Tcp|UsbGecko] [--gdb-channel 0|1] [--gdb-ip IPv4] [--gdb-netmask IPv4] [--gdb-gateway IPv4] [--gdb-port PORT]\n" +
+                     "        [--native-features LIST] [--native-sources FILES] [--managed-heap-bytes BYTES] [--model-package-compaction true|false] [--sample-controls true|false] [--debug-symbols true|false] [--gdb-transport Off|Tcp|UsbGecko] [--gdb-channel 0|1] [--gdb-ip IPv4] [--gdb-netmask IPv4] [--gdb-gateway IPv4] [--gdb-port PORT]\n" +
                     "  run --config JSON [--dolphin PATH] [--gdb-port PORT]");
                 return 0;
             }
@@ -89,9 +89,11 @@ internal static class Driver
             if (args[0] is not ("build" or "doctor")) throw new ArgumentException("Unknown command: " + args[0]);
             Allow(options, args[0] == "doctor" ? ["backend", "dolphin", "build-only"] :
                 ["assembly", "compiler", "native-directory", "dol", "elf", "run-config", "backend", "dolphin", "user-directory", "jobs",
-                  "native-features", "native-sources", "managed-heap-bytes", "sample-controls", "debug-symbols", "gdb-transport", "gdb-channel", "gdb-ip", "gdb-netmask", "gdb-gateway", "gdb-port"]);
+                  "native-features", "native-sources", "managed-heap-bytes", "model-package-compaction", "sample-controls", "debug-symbols", "gdb-transport", "gdb-channel", "gdb-ip", "gdb-netmask", "gdb-gateway", "gdb-port"]);
             var extraSources = Get("native-sources").Split('|', StringSplitOptions.RemoveEmptyEntries)
                 .Select(Path.GetFullPath).ToArray();
+            if (!bool.TryParse(Get("model-package-compaction", "false"), out bool modelPackageCompaction))
+                throw new ArgumentException("--model-package-compaction must be true or false.");
             string? native = null, dol = null, elf = null, runConfig = null, assembly = null, compiler = null;
             if (args[0] == "build")
             {
@@ -219,6 +221,7 @@ internal static class Driver
             }
             var makeArguments=new List<string>{"-j"+jobs};
             if(managedHeapBytes!=0)makeArguments.Add("DND_MANAGED_HEAP_BYTES="+managedHeapBytes);
+            makeArguments.Add("DND_MODEL_PACKAGE_COMPACTION="+(modelPackageCompaction ? "1" : "0"));
             if (backend.Equals("Native", StringComparison.OrdinalIgnoreCase))
                 result = await Run("make", makeArguments, native!);
             else

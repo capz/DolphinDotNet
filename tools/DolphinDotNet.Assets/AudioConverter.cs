@@ -57,6 +57,45 @@ public static class AudioConverter
         return result.ToArray();
     }
 
+    /// <summary>Read the embedded ADX v3/v4 loop, rescaled to decoded output frames.
+    /// The end is exclusive. No companion file or audio decoding is needed.</summary>
+    public static ResolvedAudioLoop? ReadAdxLoop(string path, int outputRate)
+    {
+        if (outputRate < 8000 || outputRate > 48000) throw new ArgumentOutOfRangeException(nameof(outputRate));
+        using var file = File.OpenRead(path);
+        byte[] prefix = new byte[4];
+        file.ReadExactly(prefix);
+        int size = BinaryPrimitives.ReadUInt16BigEndian(prefix.AsSpan(2)) + 4;
+        if (BinaryPrimitives.ReadUInt16BigEndian(prefix) != 0x8000 || size < 26)
+            throw new InvalidDataException("Invalid ADX header.");
+        byte[] header = new byte[size];
+        file.Position = 0;
+        file.ReadExactly(header);
+        int Read(int at) => BinaryPrimitives.ReadInt32BigEndian(header.AsSpan(at));
+        int rate = Read(8), frames = Read(12);
+        int version = BinaryPrimitives.ReadUInt16BigEndian(header.AsSpan(18));
+        int limit = size - 6;
+        if (!header.AsSpan(limit).SequenceEqual("(c)CRI"u8) || version is not (0x300 or 0x400 or 0x500) ||
+            header[4] is < 2 or > 4 || header[5] != 18 || header[6] != 4 || header[7] is not (1 or 2) ||
+            rate is < 5000 or > 48000 || frames <= 0 || (frames + 31L) / 32 * 18 * header[7] > file.Length - size)
+            throw new InvalidDataException("Unsupported or truncated ADX stream.");
+        if (version == 0x500) return null;
+        int loop = version == 0x300 ? 20 : 32;
+        if (loop > limit) throw new InvalidDataException("Missing ADX history.");
+        if (version == 0x400 && loop + 12 <= limit && header.AsSpan(loop + 4, 4).SequenceEqual("AINF"u8))
+        {
+            int skip = Read(loop + 8);
+            if (skip < 12 || skip > limit - loop) throw new InvalidDataException("Invalid ADX AINF size.");
+            loop += skip;
+        }
+        if (loop + 24 > limit || Read(loop + 4) == 0) return null;
+        int start = Read(loop + 8), end = Read(loop + 16);
+        int Scale(int sample) => checked((int)(((long)sample * outputRate + rate / 2) / rate));
+        if (start < 0 || start >= end || end > frames || Scale(start) >= Scale(end))
+            throw new InvalidDataException("Invalid ADX loop range.");
+        return new ResolvedAudioLoop("embedded", Scale(start), Scale(end));
+    }
+
     public static AudioLoopSidecar ReadSidecar(string path)
     {
         if (!path.EndsWith(".txt", StringComparison.OrdinalIgnoreCase))

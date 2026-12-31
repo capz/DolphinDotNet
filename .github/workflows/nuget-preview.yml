@@ -13,6 +13,7 @@ on:
       - 'vendor/**'
       - 'templates/**'
       - 'eng/**'
+      - 'Directory.Build.props'
       - 'tests/sdk_consumer.py'
       - '.github/workflows/nuget-preview.yml'
   workflow_dispatch:
@@ -46,9 +47,42 @@ jobs:
           name: nuget-preview
           path: out/packages/*.nupkg
           if-no-files-found: error
+  dotnet11:
+    name: External SDK consumers / .NET 11
+    needs: verify
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      # Use a separate installation so the runner's .NET 8 runtime cannot hide
+      # launch failures in tools shipped inside the SDK or optional tool packages.
+      - uses: actions/setup-dotnet@v4
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/dotnet11
+        with:
+          dotnet-version: '11.0.x'
+      - uses: actions/download-artifact@v4
+        with:
+          name: nuget-preview
+          path: out/packages
+      - name: Verify isolated .NET 11 host
+        run: |
+          dotnet --info
+          python3 - <<'PYTHON'
+          import subprocess
+          runtimes = subprocess.check_output(['dotnet', '--list-runtimes'], text=True)
+          assert 'Microsoft.NETCore.App 11.' in runtimes, runtimes
+          assert 'Microsoft.NETCore.App 8.' not in runtimes, runtimes
+          PYTHON
+      - name: Build source SDK with .NET 11
+        run: dotnet build DolphinDotNet.sln -c Debug --nologo
+      - name: Validate source compiler with .NET 11
+        run: dotnet run --project tools/DolphinDotNet.Compiler.Tests -c Release
+      - name: Build and AOT compile net11.0 consumers
+        run: python3 tests/sdk_consumer.py --framework net11.0 --workspace "$RUNNER_TEMP/external consumer"
   publish:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish))
-    needs: verify
+    needs: [verify, dotnet11]
     runs-on: macos-15-intel
     environment: nuget-preview
     permissions:
@@ -81,5 +115,49 @@ jobs:
         run: |
           test -n "$NUGET_API_KEY"
           for package in packages/*.nupkg; do
-            dotnet nuget push "$package" --source https://api.nuget.org/v3/index.json --api-key "$NUGET_API_KEY"
+            dotnet nuget push "$package" --source https://api.nuget.org/v3/index.json --api-key "$NUGET_API_KEY" --skip-duplicate
           done
+
+      - name: Verify published packages restore
+        timeout-minutes: 17
+        env:
+          PUBLISHED_SDK_VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          python3 - <<'PYTHON'
+          import json, os, pathlib, subprocess, tempfile, time
+          version = os.environ['PUBLISHED_SDK_VERSION']
+          with tempfile.TemporaryDirectory(prefix='published-sdk-consumer-') as directory:
+              root = pathlib.Path(directory)
+              project = root / 'PublishedSdkConsumer.csproj'
+              project.write_text('<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="DolphinDotNet.GameCube" Version="[' + version + ']" /></ItemGroup></Project>')
+              config = root / 'NuGet.Config'
+              config.write_text('<configuration><packageSources><clear /><add key="nuget.org" value="https://api.nuget.org/v3/index.json" /></packageSources></configuration>')
+              # NuGet.org validates and indexes packages asynchronously after accepting a push.
+              deadline = time.monotonic() + 15 * 60
+              while True:
+                  try:
+                      result = subprocess.run(
+                          ['dotnet', 'restore', str(project), '--configfile', str(config),
+                           '--packages', str(root / 'packages'), '--use-lock-file',
+                           '--no-cache', '--force-evaluate'],
+                          text=True, capture_output=True, timeout=30,
+                      )
+                  except subprocess.TimeoutExpired:
+                      print('Published SDK restore attempt timed out', flush=True)
+                  else:
+                      if result.returncode == 0:
+                          break
+                      print(result.stdout[-2000:] + result.stderr[-2000:], flush=True)
+                  remaining = deadline - time.monotonic()
+                  if remaining <= 0:
+                      raise RuntimeError(f'Published SDK {version} did not become restorable within 15 minutes')
+                  time.sleep(min(15, remaining))
+              locked = json.loads((root / 'packages.lock.json').read_text())['dependencies']['net8.0']
+              hashes = {}
+              for name in ('DolphinDotNet.Core', 'DolphinDotNet.GameCube'):
+                  package = locked[name]
+                  if package['resolved'] != version or not package.get('contentHash'):
+                      raise RuntimeError('Published SDK dependency identity differs: ' + name)
+                  hashes[name] = {'version': package['resolved'], 'contentHash': package['contentHash']}
+              print('PUBLISHED_PACKAGE_HASHES ' + json.dumps(hashes, sort_keys=True), flush=True)
+          PYTHON

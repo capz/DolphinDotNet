@@ -25,6 +25,20 @@ class WorkflowCoverageTests(unittest.TestCase):
         self.assertIn("fromJSON(needs.changes.outputs.matrix)",WORKFLOW)
         self.assertIn("fail-fast: false",job("framework-tests"))
         self.assertIn("if: needs.changes.outputs.framework == 'true'",WORKFLOW)
+    def test_macos_audio_uses_a_bounded_verified_binary_without_homebrew(self):
+        framework=job("framework-tests")
+        start=framework.index("Set up pinned FFmpeg")
+        end=framework.index("Run component integration tests")
+        setup=framework[start:end]
+        for marker in ("if: matrix.area == 'audio'", "timeout-minutes: 5",
+                       "macosx_10_13_x86_64.whl", "shasum -a 256 --check",
+                       'unzip -p', '"$ffmpeg_dir/ffmpeg" -version', '"$GITHUB_PATH"'):
+            self.assertIn(marker,setup)
+        self.assertRegex(setup,r"(?m)^[ \t]*printf .*'[0-9a-f]{64}' .*shasum")
+        self.assertLess(setup.index("shasum"),setup.index("unzip"))
+        self.assertNotIn("brew install",framework)
+        self.assertIn('test("tests/AudioAssetTests")',SUITE)
+
     def test_all_framework_owned_managed_tests_are_covered(self):
         suite=SUITE+"\\n"+WORKFLOW
         for project in (ROOT/"tests").glob("*/*.csproj"):
@@ -51,12 +65,12 @@ class WorkflowCoverageTests(unittest.TestCase):
         self.assertIn("tests/HelloGameCube",(ROOT/"tools/DolphinDotNet.Compiler.Tests/Program.cs").read_text())
     def test_gate_fails_closed_on_failed_skipped_or_cancelled(self):
         gate=job("ci-result")
-        for key in ("changes","framework-tests","debugger-protocol","ide-workflow"):
-            self.assertIn(key,gate)
-        self.assertIn("'result']!='success'",gate)
-        self.assertIn("expected='success' if value=='true' else 'skipped'",gate)
-        self.assertIn("if result!=expected",gate)
-    def test_selection_job_always_runs_regressions(self):
+        self.assertIn("if: always()",gate)
+        self.assertIn("needs: ide-workflow",gate)
+        self.assertIn("WINDOWS_RESULT: ${{ needs.ide-workflow.result }}",gate)
+        self.assertIn("if ($env:WINDOWS_RESULT -ne 'success')",gate)
+        self.assertIn("throw ",gate)
+    def test_selection_job_includes_regressions(self):
         section=job("changes")
         self.assertIn("test_ci_changes.py",section)
         self.assertIn("test_ci_workflow.py",section)
@@ -67,6 +81,16 @@ class WorkflowCoverageTests(unittest.TestCase):
         self.assertIn("tests/sdk_consumer.py --workspace",PREVIEW)
         self.assertIn("    environment: nuget-preview",PREVIEW)
         self.assertIn("NuGet/login@v1",PREVIEW)
+    def test_dotnet11_checks_the_same_packages_before_publication(self):
+        consumer=job("dotnet11",PREVIEW)
+        self.assertIn("needs: verify",consumer)
+        self.assertIn("dotnet-version: '11.0.x'",consumer)
+        self.assertIn("DOTNET_INSTALL_DIR: ${{ runner.temp }}/dotnet11",consumer)
+        self.assertIn("actions/download-artifact@v4",consumer)
+        self.assertIn("name: nuget-preview",consumer)
+        self.assertIn("tests/sdk_consumer.py --framework net11.0",consumer)
+        self.assertIn("'Microsoft.NETCore.App 8.' not in runtimes",consumer)
+
     def test_nuget_publishes_every_main_push(self):
         push=re.search(r"^  push:\n(?P<body>.*?)(?=^  [\w-]+:)",PREVIEW,re.M|re.S)
         self.assertIsNotNone(push)
@@ -86,15 +110,19 @@ class WorkflowCoverageTests(unittest.TestCase):
                     value=expression.replace("github.event_name",repr(event)).replace("github.ref",repr(ref)).replace("inputs.publish",repr(requested))
                     expected=ref=="refs/heads/main" and (event=="push" or (event=="workflow_dispatch" and requested))
                     self.assertEqual(eval(value,{"__builtins__":{}}),expected,(event,ref,requested))
-        self.assertIn("needs: verify",publish)
+        self.assertIn("needs: [verify, dotnet11]",publish)
         self.assertNotIn("always()",condition)
         self.assertIn("id-token: write",publish)
         self.assertNotIn("id-token: write",job("verify",PREVIEW))
         self.assertIn("actions/download-artifact@v4",publish)
 
-    def test_host_runners_use_macos_intel_and_windows(self):
-        self.assertNotIn("ubuntu",WORKFLOW.lower())
-        self.assertNotIn("macos-latest",WORKFLOW+PREVIEW)
-        self.assertIn("os: [windows-latest, macos-15-intel]",WORKFLOW)
+    def test_only_windows_jobs_can_run_during_macos_pause(self):
+        self.assertRegex(job("changes"),r"(?m)^    if: false$")
+        for name in ("framework-tests","debugger-protocol"):
+            self.assertIn("needs: changes",job(name))
+            self.assertIn("if: needs.changes.outputs.",job(name))
+        self.assertNotIn("needs:",job("ide-workflow"))
+        for name in ("ide-workflow","ci-result"):
+            self.assertIn("runs-on: windows-latest",job(name))
         self.assertNotIn("DndBuildBackend=Docker",WORKFLOW)
 if __name__=="__main__":unittest.main()

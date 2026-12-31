@@ -109,8 +109,7 @@ public sealed class Geometry2DBuilder
     {
         if(VertexCount==0)throw new InvalidOperationException("Geometry is empty.");
         if(texture!=null)texture.Check();
-        var used=new VertexPositionColorTexture[VertexCount];Array.Copy(vertices,used,VertexCount);
-        return new Geometry2D(Mesh.Create(used),texture);
+        return new Geometry2D(Mesh.Create(vertices,VertexCount,null,0),texture);
     }
 }
 

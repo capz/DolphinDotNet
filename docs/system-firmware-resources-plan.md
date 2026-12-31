@@ -2,7 +2,7 @@
 
 > Source of the assets: the Nintendo GameCube IPL (2 MiB boot ROM).
 > This is an implementation task, **not** permission to embed copyrighted ROM contents, ripped meshes, audio samples, or font bytes in the repository.
-> The public API namespace is `Dolphin.System`; **do not put “Ipl” or “IPL” in any newly introduced public type or member name**. Source provenance belongs in XML comments and documentation, not identifiers. Keep existing `Dolphin.Graphics.IplFont` working for backwards compatibility.
+> The public API namespace is `Dolphin.System`; **do not put “Ipl” or “IPL” in any newly introduced public type or member name**. Source provenance belongs in XML comments and documentation, not identifiers. Keep existing `Dolphin.Graphics.PlatformFont` working for backwards compatibility.
 
 ## Objective
 
@@ -12,9 +12,9 @@ Implement the entire GameCube firmware resource pipeline in **capz/DolphinDotNet
 
 - [GC-anim-Wii](https://github.com/supertazon/GC-anim-Wii) and its `source/{main,yay0dec,descrambler,bti,afcdecoder,cubes,tiles,logos,models}.c`. This is a **Wii-only animation recreation**: its textures/audio are extracted from an explicit IPL file, but the geometry is ripped and its animation is manually reconstructed. The original geometry is **not** parsed from the ROM by this project.
 - Existing DolphinDotNet `source/model_gc.inc` supports bounded Yay0; `source/model_j3d.inc` supports J3D2/BMD3, **not J3D1/BMD1**. Existing `BtiTexture`, `Texture2D.FromBti`, `source/audio_formats.inc`, `Sound/Music` cover BTI/AFC/WSYS/AW. Reuse/extend these.
-- The existing firmware font adapter is `source/ipl_font.c` + `Dolphin.Graphics.IplFont`. Do not regress it.
+- The existing firmware font adapter is `source/platform_font.c` + `Dolphin.Graphics.PlatformFont`. Do not regress it.
 - `tools/DolphinDotNet.Compiler/NativeStorageBindings.cs` maps native calls for AOT; `Makefile` automatically includes C sources in `source/`.
-- `tests/GameCubeFormatsTests`, `tests/IplFontSmoke`, `tests/AudioAssetTests`, `tests/ModelAssetTests`, `tests/HardwareAssetCompatibility`, `tests/DebuggerInspectionSmoke`, `docs/hardware-debug-automation.md`, `docs/gcft-jsystem-integration.md` are relevant test/integration entry points.
+- `tests/GameCubeFormatsTests`, `tests/PlatformFontSmoke`, `tests/AudioAssetTests`, `tests/ModelAssetTests`, `tests/HardwareAssetCompatibility`, `tests/DebuggerInspectionSmoke`, `docs/hardware-debug-automation.md`, `docs/gcft-jsystem-integration.md` are relevant test/integration entry points.
 - [libogc `__SYS_ReadROM`](https://github.com/devkitPro/libogc/blob/master/libogc/system.c), prototype `void __SYS_ReadROM(void*, u32 len, u32 offset)`. Confirm the symbol and calling constraints in the repo's pinned **libogc2** before using it; do not assume standard libogc equals pinned libogc2.
 - The encrypted region of a raw 0x200000-byte ROM begins at `0x100` and is `0x1AFE00` bytes long. The final firmware-font region must not be descrambled. Preserve existing console font behavior.
 
@@ -28,7 +28,7 @@ Scan the correctly descrambled ROM for all valid Yay0 records (not just the four
 
 ## Phase 3 — Textures and font unification
 
-Connect the catalog to existing `BtiTexture` and `Texture2D` with native GX format, palette, sampler, alpha, mipmap, lifetime, and graphics-executor rules. Provide straightforward `Dolphin.System` APIs returning existing `Texture2D` objects, plus a new `SystemFont` facade if it can be done without breaking the current `IplFont` public API. Support named intro assets on NTSC and PAL. Do not silently approximate unknown layouts; surface extraction failures. Benchmark/cache sensibly, avoid keeping the full boot ROM resident after extraction. **Commit Phase 3.**
+Connect the catalog to existing `BtiTexture` and `Texture2D` with native GX format, palette, sampler, alpha, mipmap, lifetime, and graphics-executor rules. Provide straightforward `Dolphin.System` APIs returning existing `Texture2D` objects, plus a new `SystemFont` facade if it can be done without breaking the current `PlatformFont` public API. Support named intro assets on NTSC and PAL. Do not silently approximate unknown layouts; surface extraction failures. Benchmark/cache sensibly, avoid keeping the full boot ROM resident after extraction. **Commit Phase 3.**
 
 ## Phase 4 — Original stereo audio, without disk round-trips
 

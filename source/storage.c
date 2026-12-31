@@ -52,12 +52,13 @@ static void storage_barrier(void) {}
 
 #define PATH_CAP 1024
 #if defined(DND_FEATURE_STORAGE) || !defined(DND_GAMECUBE_STORAGE)
-static const char *prefixes[7] = {"carda", "cardb", "sd", "dvd", "mca", "mcb", "gcloader"};
+static const char *prefixes[DND_DEVICE_COUNT] = {"carda", "cardb", "sd", "dvd", "mca", "mcb", "gcloader", "fldrv", "wkf", "fdffs"};
 #endif
-static bool mounted[7];
+static bool mounted[DND_DEVICE_COUNT];
 static unsigned card_users[2];
+static int card_sessions[2],next_card_session=1;
 #ifndef DND_GAMECUBE_STORAGE
-static char roots[7][PATH_CAP];
+static char roots[DND_DEVICE_COUNT][PATH_CAP];
 #endif
 #ifdef DND_FEATURE_STORAGE
 #define HANDLE_CAP 32
@@ -117,8 +118,8 @@ static FileHandle files[HANDLE_CAP];
 static DirectoryHandle directories[HANDLE_CAP];
 static int next_token = 1;
 /* One outstanding staged write per writable FAT/exFAT volume. */
-static DndContiguousWriter contiguous_writers[7];
-static int contiguous_tokens[7], next_contiguous_token = 1;
+static DndContiguousWriter contiguous_writers[DND_DEVICE_COUNT];
+static int contiguous_tokens[DND_DEVICE_COUNT], next_contiguous_token = 1;
 static void contiguous_root(int d,char path[PATH_CAP]) {
 #ifdef DND_GAMECUBE_STORAGE
   snprintf(path,PATH_CAP,"%s:/",prefixes[d]);
@@ -132,6 +133,7 @@ static void contiguous_root(int d,char path[PATH_CAP]) {
 bool dnd_gc_mount(int device);
 bool dnd_gc_mount_volume(const DndMountConfiguration *request,DndMountConfiguration *effective);
 int dnd_gc_storage_presence(int device);
+int dnd_gc_storage_mounted_media(int device);
 void dnd_gc_storage_invalidate(int device);
 bool dnd_gc_storage_unmount(int device);
 bool dnd_gc_mount_disc(int format);
@@ -139,6 +141,8 @@ bool dnd_gc_mount_disc_image(const char *path);
 int dnd_gc_select_gcloader_disc_image(const char *path);
 void dnd_gc_unmount(int device);
 bool dnd_gc_card_mount(int device, const char *game, const char *company);
+bool dnd_gc_card_current(int device);
+int dnd_gc_card_read_serials(int device,int fields,unsigned char output[20]);
 int dnd_gc_card_metadata(int device, const char *name, bool metadata,
                          bool banner, bool icon);
 int dnd_gc_card_read(int device, const char *name, void *data, int capacity);
@@ -216,7 +220,7 @@ static bool utf8(DndString *s, char out[PATH_CAP]) {
 }
 #ifdef DND_FEATURE_STORAGE
 static int device_name(const char *s, size_t len) {
-  for (int i = 0; i < 7; i++)
+  for (int i = 0; i < DND_DEVICE_COUNT; i++)
     if (strlen(prefixes[i]) == len && !strncmp(s, prefixes[i], len))
       return i;
   return -1;
@@ -329,7 +333,7 @@ static int resolve(DndString *path, char canonical[PATH_CAP],
 }
 #endif
 static bool valid_device(int d) {
-  if (d < 0 || d >= 7) {
+  if (d < 0 || d >= DND_DEVICE_COUNT) {
     fail(EINVAL, "Invalid device.");
     return false;
   }
@@ -338,6 +342,16 @@ static bool valid_device(int d) {
 bool dnd_storage_is_mounted(int d) {
   storage_barrier(); return valid_device(d) && mounted[d]; }
 #ifdef DND_FEATURE_STORAGE
+int dnd_storage_mounted_media(int d) {
+  storage_barrier();
+  if (!valid_device(d) || !mounted[d] || (d > 2 && d < 6))
+    return DND_STORAGE_MEDIA_NONE;
+#ifdef DND_GAMECUBE_STORAGE
+  return dnd_gc_storage_mounted_media(d);
+#else
+  return d>=DND_FLIPPY ? DND_STORAGE_MEDIA_FLIPPY+d-DND_FLIPPY : d == 6 ? DND_STORAGE_MEDIA_GC_LOADER : DND_STORAGE_MEDIA_SD;
+#endif
+}
 static bool storage_mount_volume(int d,const DndMountConfiguration *request) {
   storage_barrier();
   if (!valid_device(d))
@@ -366,7 +380,7 @@ static bool storage_mount_volume(int d,const DndMountConfiguration *request) {
   struct stat st;
   mounted[d] = stat(roots[d], &st) == 0 && S_ISDIR(st.st_mode);
 #endif
-  if (mounted[d] && d != 3) {
+  if (mounted[d] && (unsigned)d < DND_FLIPPY && d != 3) {
     char root[PATH_CAP];
     contiguous_root(d,root);
     int recovery=dnd_contiguous_recover(root);
@@ -456,7 +470,7 @@ void dnd_storage_select_gcloader_disc_image(DndString *path) {
   if(device<0)return;
   if(device!=6) {fail(EINVAL,"Physical disc selection requires gcloader:/.");return;}
   if(mounted[3]) {fail(EBUSY,"Unmount dvd:/ before physical disc selection.");return;}
-  for(int d=0;d<7;d++)if(contiguous_tokens[d]) {
+  for(int d=0;d < DND_DEVICE_COUNT;d++)if(contiguous_tokens[d]) {
     fail(EBUSY,"Complete all contiguous writes before physical disc selection.");return;
   }
   for(int i=0;i<HANDLE_CAP;i++)if(files[i].token && files[i].fd>=0 && (files[i].access&2)) {
@@ -550,6 +564,7 @@ void dnd_storage_unmount(int d) {
   }
 #endif
   mounted[d] = false;
+  if(d==4||d==5)card_sessions[d-4]=0;
 #ifdef DND_FEATURE_STORAGE
   mount_record_unmounted(d);
   if (d == 3) iso_source_device = -1;
@@ -558,7 +573,7 @@ void dnd_storage_unmount(int d) {
 void dnd_storage_shutdown(void) {
   storage_barrier();
 #ifdef DND_FEATURE_STORAGE
-  for(int d=0;d<7;d++) {
+  for(int d=0;d < DND_DEVICE_COUNT;d++) {
     if(contiguous_tokens[d]) {
       dnd_contiguous_abort(&contiguous_writers[d]);
       contiguous_tokens[d]=0;
@@ -572,7 +587,7 @@ void dnd_storage_shutdown(void) {
   dnd_storage_unmount(3);
 #endif
   card_users[0] = card_users[1] = 0;
-  for (int d = 0; d < 7; d++) dnd_storage_unmount(d);
+  for (int d = 0; d < DND_DEVICE_COUNT; d++) dnd_storage_unmount(d);
 }
 #ifdef DND_FEATURE_STORAGE
 DndString *dnd_fs_full_path(DndManagedHeap *heap, DndString *path) {
@@ -744,8 +759,8 @@ int dnd_fs_open(DndString *path, int mode, int access, int share) {
     fail(EINVAL, "Invalid file mode/access/share.");
     return 0;
   }
-  if (d == 3 && access != 1) {
-    fail(EROFS, "DVD filesystem is read-only.");
+  if ((d == 3 || d >= DND_FLIPPY) && (access != 1 || mode==4)) {
+    fail(EROFS, "Filesystem is read-only.");
     return 0;
   }
   int slot = -1;
@@ -997,7 +1012,7 @@ static int auto_copy_metadata(void *context,const char *original,
 static void auto_clean_file(const char *canonical,int device) {
   if(!auto_defrag_enabled)return;
 #ifdef DND_GAMECUBE_STORAGE
-  if(device<0 || device==3 || device==4 || device==5 ||
+  if(device<0 || device==3 || device==4 || device==5 || device>=DND_FLIPPY ||
      !mounted[device] || contiguous_tokens[device] ||
      busy(canonical) || (device==iso_source_device && mounted[3]))
     return;
@@ -1038,7 +1053,7 @@ int dnd_fs_defrag_analyze(DndString *path) {
   char canonical[PATH_CAP],native[PATH_CAP];
   int d=resolve(path,canonical,native);
   if(d<0)return -1;
-  if(d==3 || d==4 || d==5) {fail(ENOSYS,"Extent analysis requires FAT32/exFAT SD storage.");return -1;}
+  if(d==3 || d==4 || d==5 || d>=DND_FLIPPY) {fail(ENOSYS,"Extent analysis requires FAT32/exFAT SD storage.");return -1;}
   if(busy(canonical) || contiguous_tokens[d]) {fail(EBUSY,"File is open or a contiguous write is active.");return -1;}
 #ifdef DND_GAMECUBE_STORAGE
   unsigned extents=0;
@@ -1056,7 +1071,7 @@ int dnd_fs_defrag_optimize(DndString *path) {
   char canonical[PATH_CAP],native[PATH_CAP],root[PATH_CAP];
   int d=resolve(path,canonical,native);
   if(d<0)return -1;
-  if(d==3 || d==4 || d==5) {fail(EROFS,"Optimization requires writable SD storage.");return -1;}
+  if(d==3 || d==4 || d==5 || d>=DND_FLIPPY) {fail(EROFS,"Optimization requires writable SD storage.");return -1;}
   if(busy(canonical) || contiguous_tokens[d] ||
      (d==iso_source_device && mounted[3])) {
     fail(EBUSY,"File is in use or the SD volume backs a mounted DVD.");
@@ -1082,7 +1097,7 @@ static int auto_contiguous_write(DndString *path,DndArray *data) {
   char canonical[PATH_CAP],native[PATH_CAP],root[PATH_CAP];
   int device=resolve(path,canonical,native);
   if(device<0)return -1;
-  if(device==3 || device==4 || device==5 || contiguous_tokens[device] ||
+  if(device==3 || device==4 || device==5 || device>=DND_FLIPPY || contiguous_tokens[device] ||
      busy(canonical) || (device==iso_source_device && mounted[3]))
     return 0;
   struct stat st;
@@ -1242,8 +1257,8 @@ void dnd_fs_delete(DndString *path, bool directory) {
   int d = resolve(path, canonical, native);
   if (d < 0)
     return;
-  if (d == 3) {
-    fail(EROFS, "DVD is read-only.");
+  if (d == 3 || d >= DND_FLIPPY) {
+    fail(EROFS, "Filesystem is read-only.");
     return;
   }
   if (strchr(canonical, ':')[2] == 0) {
@@ -1264,8 +1279,8 @@ void dnd_fs_move(DndString *source, DndString *destination) {
   int ad = resolve(source, a, an), bd = resolve(destination, b, bn);
   if (ad < 0 || bd < 0)
     return;
-  if (ad == 3 || bd == 3) {
-    fail(EROFS, "DVD is read-only.");
+  if (ad == 3 || bd == 3 || ad >= DND_FLIPPY || bd >= DND_FLIPPY) {
+    fail(EROFS, "Filesystem is read-only.");
     return;
   }
   if (ad != bd) {
@@ -1298,7 +1313,7 @@ static int contiguous_count(void *context,const char *path,unsigned *extents) {
 #endif
 }
 static int contiguous_find(int token) {
-  for(int d=0;d<7;d++)if(token>0 && contiguous_tokens[d]==token)return d;
+  for(int d=0;d < DND_DEVICE_COUNT;d++)if(token>0 && contiguous_tokens[d]==token)return d;
   fail(EBADF,"Invalid contiguous file writer.");
   return -1;
 }
@@ -1307,7 +1322,7 @@ int dnd_fs_contiguous_begin(DndString *path,int64_t length) {
   char canonical[PATH_CAP],native[PATH_CAP],root[PATH_CAP];
   int d=resolve(path,canonical,native);
   if(d<0)return 0;
-  if(d==3 || d==4 || d==5) {
+  if(d==3 || d==4 || d==5 || d>=DND_FLIPPY) {
     fail(EROFS,"Contiguous files require writable SD storage.");
     return 0;
   }
@@ -1359,7 +1374,7 @@ int dnd_fs_contiguous_complete_step(int token) {
 }
 void dnd_fs_contiguous_abort(int token) {
   storage_barrier();
-  for(int d=0;d<7;d++)if(token>0 && contiguous_tokens[d]==token) {
+  for(int d=0;d < DND_DEVICE_COUNT;d++)if(token>0 && contiguous_tokens[d]==token) {
     int rc=dnd_contiguous_abort(&contiguous_writers[d]);
     contiguous_tokens[d]=0;
     if(rc<0)fail(-rc,"Contiguous file cleanup failed.");
@@ -1373,8 +1388,8 @@ void dnd_fs_mkdir(DndString *path) {
   int d = resolve(path, canonical, native);
   if (d < 0)
     return;
-  if (d == 3) {
-    fail(EROFS, "DVD is read-only.");
+  if (d == 3 || d >= DND_FLIPPY) {
+    fail(EROFS, "Filesystem is read-only.");
     return;
   }
   size_t start;
@@ -1523,6 +1538,40 @@ void dnd_fs_setcwd(DndString *path) {
 
 #endif
 static char card_game[2][5], card_company[2][3];
+static bool card_current(int d) {
+  if(d<4||d>5||!mounted[d]||card_sessions[d-4]<=0)return false;
+#ifdef DND_GAMECUBE_STORAGE
+  if(!dnd_gc_card_current(d))return false;
+#endif
+  return true;
+}
+int dnd_card_session(int d) {
+  storage_barrier();
+  return d>=4&&d<=5&&mounted[d]&&card_sessions[d-4]>0?card_sessions[d-4]:-1001;
+}
+int dnd_card_validate_session(int d,int session) {
+  storage_barrier();
+  return card_current(d)&&session>0&&card_sessions[d-4]==session?0:-1001;
+}
+int dnd_card_release(int d,int session) {
+  storage_barrier();
+  if(d<4||d>5||session<=0||card_sessions[d-4]!=session)return 0;
+  dnd_storage_unmount(d);return 0;
+}
+int dnd_card_read_serials(int d,int session,int fields,DndArray *output) {
+  storage_barrier();
+  if(!output||output->element_size!=1||output->length!=20||fields<1||fields>3)return -1002;
+  if(!card_current(d)||session<=0||card_sessions[d-4]!=session)return -1001;
+#ifdef DND_GAMECUBE_STORAGE
+  unsigned char result[20];
+  int rc=dnd_gc_card_read_serials(d,fields,result);
+  if(!card_current(d)||card_sessions[d-4]!=session)return -1001;
+  if(rc<0)return rc;
+  memcpy(output->data,result,sizeof(result));return 0;
+#else
+  return -2002;
+#endif
+}
 static bool card_arguments(int d, DndString *name, char out[PATH_CAP]) {
   if (!valid_device(d))
     return false;
@@ -1581,14 +1630,21 @@ bool dnd_card_mount(int d, DndString *game, DndString *company) {
       return false;
     }
   int slot = d - 4;
+  if(mounted[d]&&!card_current(d)) {
+    /* A detached old generation cannot be shared with a replacement card.
+     * Drop all old leases; their token-bound Dispose calls become no-ops. */
+    card_users[slot]=0;dnd_storage_unmount(d);
+  }
   if (mounted[d]) {
     if (strcmp(g, card_game[slot]) || strcmp(c, card_company[slot])) {
       fail(EBUSY, "Card already mounted for a different identity.");
       return false;
     }
+    if(card_users[slot]==UINT_MAX){fail(EBUSY,"Too many mounted card handles.");return false;}
     card_users[slot]++;
     return true;
   }
+  if(next_card_session==INT_MAX){fail(EBUSY,"Memory card session space exhausted.");return false;}
 #ifdef DND_GAMECUBE_STORAGE
   mounted[d] = dnd_gc_card_mount(d, g, c);
 #else
@@ -1607,6 +1663,7 @@ bool dnd_card_mount(int d, DndString *game, DndString *company) {
     strcpy(card_game[slot], g);
     strcpy(card_company[slot], c);
     card_users[slot] = 1;
+    card_sessions[slot] = next_card_session++;
   }
   return mounted[d];
 }

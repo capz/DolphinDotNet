@@ -69,7 +69,14 @@ public sealed class MemoryStream : Stream
     public override int Read(byte[] destination,int offset,int count){Check();Validate(destination,offset,count);var available=position>=length?0:length-position;if(count>available)count=available;if(count==0)return 0;Array.Copy(buffer,origin+position,destination,offset,count);position+=count;return count;}
     public override int ReadByte(){Check();return position>=length?-1:buffer[origin+position++];}
     public override void Write(byte[] source,int offset,int count){Check();Validate(source,offset,count);if(!writable)throw new NotSupportedException();if(count>int.MaxValue-position)throw new IOException("Stream is too large.");var end=position+count;Ensure(end);if(position>length)Array.Clear(buffer,origin+length,position-length);Array.Copy(source,offset,buffer,origin+position,count);position=end;if(end>length)length=end;}
-    public override void WriteByte(byte value){var one=new byte[1];one[0]=value;Write(one,0,1);}
+    public override void WriteByte(byte value)
+    {
+        Check();if(!writable)throw new NotSupportedException();
+        if(position==int.MaxValue)throw new IOException("Stream is too large.");
+        int end=position+1;Ensure(end);
+        if(position>length)Array.Clear(buffer,origin+length,position-length);
+        buffer[origin+position]=value;position=end;if(end>length)length=end;
+    }
     public override long Seek(long offset,SeekOrigin seekOrigin){Check();long basis=seekOrigin==SeekOrigin.Begin?0:seekOrigin==SeekOrigin.Current?position:seekOrigin==SeekOrigin.End?length:throw new ArgumentException("Invalid origin.");if(offset< -basis||offset>int.MaxValue-basis)throw new IOException("Invalid seek.");position=(int)(basis+offset);return origin+position;}
     public override void SetLength(long value){Check();if(!writable)throw new NotSupportedException();if(value<0||value>int.MaxValue)throw new ArgumentOutOfRangeException("value");Ensure((int)value);if(value>length)Array.Clear(buffer,origin+length,(int)value-length);length=(int)value;if(position>length)position=length;}
     public override void Flush(){Check();}

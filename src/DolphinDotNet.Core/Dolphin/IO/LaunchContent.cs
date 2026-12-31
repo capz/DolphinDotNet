@@ -22,6 +22,19 @@ public sealed class LaunchContentLocation
     public MountConfiguration Configuration { get; }
     public string Directory { get; }
 
+    /// <summary>Loose app data, in discovery order. Internal flash requires an explicit path.</summary>
+    public static LaunchContentLocation[] AppFallbacks(string directory)
+    {
+        return new[] {
+            new LaunchContentLocation(MountConfiguration.BlockVolume(StorageDevice.SdSerialPort2), directory),
+            new LaunchContentLocation(MountConfiguration.BlockVolume(StorageDevice.SdSlotB), directory),
+            new LaunchContentLocation(MountConfiguration.BlockVolume(StorageDevice.GcLoader), directory),
+            new LaunchContentLocation(MountConfiguration.BlockVolume(StorageDevice.FlippyDrive), directory),
+            new LaunchContentLocation(MountConfiguration.BlockVolume(StorageDevice.SdSlotA), directory),
+            new LaunchContentLocation(MountConfiguration.BlockVolume(StorageDevice.WiikeyFusion), directory)
+        };
+    }
+
     public LaunchContentLocation(MountConfiguration configuration, string directory = "")
     {
         if (configuration == null) throw new ArgumentNullException("configuration");
@@ -229,6 +242,9 @@ internal static class LaunchContentPaths
         if (Equal(prefix, "cardb") || Equal(prefix, "sdb")) return (int)StorageDevice.SdSlotB;
         if (Equal(prefix, "sd") || Equal(prefix, "sdc") || Equal(prefix, "sd2") || Equal(prefix, "sd2sp2")) return (int)StorageDevice.SdSerialPort2;
         if (Equal(prefix, "gcloader") || Equal(prefix, "gcldr")) return (int)StorageDevice.GcLoader;
+        if (Equal(prefix, "fldrv")) return (int)StorageDevice.FlippyDrive;
+        if (Equal(prefix, "fdffs")) return (int)StorageDevice.FlippyFlash;
+        if (Equal(prefix, "wkf")) return (int)StorageDevice.WiikeyFusion;
         if (Equal(prefix, "dvd")) return (int)StorageDevice.DvdDrive;
         return -1;
     }
@@ -367,7 +383,7 @@ internal sealed class LaunchContentResolver
 
     private static bool RawMountWouldResetBorrowedDisc(StorageDevice device)
     {
-        if (device != StorageDevice.GcLoader || StorageApi.IsMounted(device)) return false;
+        if ((int)device < (int)StorageDevice.GcLoader || StorageApi.IsMounted(device)) return false;
         var disc = StorageApi.GetMountInfo(StorageDevice.DvdDrive);
         return disc.IsMounted && disc.LastSuccessfulConfiguration != null && disc.LastSuccessfulConfiguration.Kind == MountKind.Disc;
     }

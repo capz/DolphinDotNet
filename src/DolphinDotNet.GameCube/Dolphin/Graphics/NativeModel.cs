@@ -37,6 +37,7 @@ internal static class NativeModel
     internal static int ModelPlay(int token,int clip,int loop,float fade)=>throw Unsupported();
     internal static int ModelControl(int token,int op,float value)=>throw Unsupported();
     internal static int ModelNodeOffset(int token,int node,float[]? values)=>throw Unsupported();
+    internal static int ModelTint(int token,int slot)=>throw Unsupported();
     internal static int ModelOpacity(int token,int material,float opacity)=>throw Unsupported();
     internal static int ModelColor(int token,int material,int slot,float[]? values)=>throw Unsupported();
     internal static int ModelNodeMatrix(int token,int node,float[] matrix)=>throw Unsupported();

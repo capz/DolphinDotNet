@@ -37,7 +37,7 @@ Geometry size is fixed at setup; use ordinary batches for frequently changing UI
 ## Cached bitmap text
 
 ```csharp
-using var title = new BitmapTextLayout(font, "PAUSED\nPRESS START",
+using var title = new TextLayout(font, "PAUSED\nPRESS START",
     wrapWidth: 200, alignment: TextAlignment.Center, scale: 2);
 // Each frame, inside the batch:
 title.Draw(draw, new Vector2(60, 40), Color32.White);

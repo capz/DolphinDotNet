@@ -345,9 +345,142 @@ int main(int argc, char **argv) {
   return 0;
 }
 #else
+static DndString *bank_key(const char *text) {
+  size_t len = strlen(text);
+  DndString *s = calloc(1, sizeof(DndString) + 2 * len);
+  assert(s);
+  s->length = len;
+  for (size_t i = 0; i < len; i++)
+    s->chars[i] = text[i];
+  return s;
+}
+static void check_bank(const char *root) {
+  DndString *bell = bank_key("bell"), *ride = bank_key("ride"),
+            *zone = bank_key("zone"), *rain = bank_key("rain"),
+            *verse = bank_key("verse"), *passes = bank_key("passes");
+  uint8_t buf[1024], source[117 * 4];
+  input(root, "loop-2-1024.adx", NULL);
+  int clip = start(2, 0, 8192);
+  assert(clip && complete(clip) == 1);
+  assert(dnd_audio_play(clip, 0, 1, 1) > 0);
+  assert(dnd_audio_decode(decoder, source, 117) == 117);
+  assert(!dnd_audio_dispose(clip));
+  for (int adx = 0; adx <= 1; adx++) {
+    input(root, adx ? "compressed.dndsound" : "tone.dndsound", NULL);
+    clip = start(14, 0, 8192);
+    assert(clip && complete(clip) == 1);
+    assert(dnd_audio_bank_open(clip, rain, 3) == -1);
+    assert(dnd_audio_bank_open(clip, bell, 0) > 0);
+    assert(dnd_audio_decode(decoder, buf, 120) == 43);
+    if (adx)
+      assert(!memcmp(buf, source + 35 * 4, 43 * 4));
+    else
+      for (unsigned i = 0; i < 43; i++)
+        assert(sample(buf, i) == (int)i + 35);
+    assert(dnd_audio_bank_open(clip, bell, 2) > 0);
+    assert(dnd_audio_decode(decoder + 1, buf, 86) == 86);
+    assert(!memcmp(buf, buf + 43 * (adx ? 4 : 2), 43 * (adx ? 4 : 2)));
+    int p = dnd_audio_bank_open(clip, ride, 3),
+        q = dnd_audio_bank_open(clip, ride, 3);
+    assert(p > 0 && q > 0);
+    assert(dnd_audio_bank_command(clip, p, 5, passes, 1.5f) == 0);
+    assert(dnd_audio_bank_command(clip, p, 5, rain, 1) == -1);
+    assert(dnd_audio_bank_command(clip, p, 1, NULL, 0) > 0);
+    assert(dnd_audio_decode(decoder + 2, buf, 10) == 10);
+    assert(dnd_audio_bank_command(clip, p, 5, zone, 1) == 1);
+    assert(dnd_audio_decode(decoder + 2, buf, 20) == 20);
+    if (adx)
+      assert(!memcmp(buf + 8, source + 35 * 4, 18 * 4));
+    else
+      assert(sample(buf, 1) == 12 && sample(buf, 2) == 35);
+    assert(dnd_audio_bank_command(clip, p, 4, rain, 1) == 1);
+    assert(dnd_audio_bank_command(clip, p, 5, zone, 0) == 1);
+    assert(dnd_audio_decode(decoder + 2, buf, 200) == 25 + 43 + 12);
+    assert(dnd_audio_bank_command(clip, p, 15, verse, 0) == 3);
+    assert(dnd_audio_bank_command(clip, q, 6, rain, 0) == 0);
+    assert(dnd_audio_bank_command(clip, q, 11, verse, 0) == 1);
+    assert(dnd_audio_bank_command(clip, q, 1, NULL, 0) > 0);
+    assert(dnd_audio_decode(decoder + 3, buf, 61) == 61);
+    assert(dnd_audio_bank_command(clip, q, 13, verse, 0) == 1);
+    assert(dnd_audio_decode(decoder + 3, buf, 100) == 11 + 12);
+    assert(dnd_audio_bank_command(clip, q, 0, NULL, 0) == 1);
+    assert(dnd_audio_bank_command(clip, q, 1, NULL, 0) == -1);
+    assert(!dnd_audio_dispose(clip));
+    files[0].data[64 + 4] = 0xff;
+    clip = start(14, 0, 8192);
+    assert(clip && complete(clip) < 0);
+    assert(!dnd_audio_dispose(clip));
+  }
+  input(root, "adaptive.dndsound", NULL);
+  clip = start(14, 0, 8192);
+  assert(clip && complete(clip) == 1);
+  DndString *score = bank_key("score"), *mode = bank_key("mode"),
+            *high = bank_key("high");
+  int player = dnd_audio_bank_open(clip, score, 3);
+  assert(player > 0 && dnd_audio_bank_command(clip, player, 1, NULL, 0) > 0);
+  assert(dnd_audio_decode(decoder, buf, 57) == 57 && sample(buf, 56) == 6);
+  assert(dnd_audio_bank_command(clip, player, 18, mode, 1) == -1);
+  assert(dnd_audio_bank_command(clip, player, 20, mode, 0) == 0);
+  assert(dnd_audio_bank_command(clip, player, 21, bell, 0) == -1);
+  assert(dnd_audio_bank_command(clip, player, 21, high, 0) == 1);
+  assert(dnd_audio_decode(decoder, buf, 1) == 1 && sample(buf, 0) == 57);
+  assert(dnd_audio_bank_command(clip, player, 3, NULL, 0) == 1);
+  assert(dnd_audio_decode(decoder, buf, 1) == 1 && sample(buf, 0) == 8);
+  assert(!dnd_audio_dispose(clip));
+  input(root, "arithmetic.dndsound", NULL);
+  clip = start(14, 0, 8192);
+  assert(clip && complete(clip) == 1);
+  DndString *math = bank_key("math"), *a = bank_key("A"), *y = bank_key("Y");
+  player = dnd_audio_bank_open(clip, math, 3);
+  assert(player > 0);
+  for (int zero = 0; zero <= 1; zero++) {
+    assert(dnd_audio_bank_command(clip, player, 3, NULL, 0) == 1);
+    if (zero)
+      assert(dnd_audio_bank_command(clip, player, 5, y, 0) == 1);
+    assert(dnd_audio_bank_command(clip, player, 1, NULL, 0) > 0);
+    assert(dnd_audio_decode(decoder, buf, 1) == 1 && sample(buf, 0) == 12);
+    int bits = dnd_audio_bank_command(clip, player, 7, a, 0);
+    float result;
+    memcpy(&result, &bits, sizeof(result));
+    assert(result == (zero ? -18.f : 9.f));
+    assert(dnd_audio_bank_command(clip, player, 22, NULL, 0) == (zero ? 3 : 0));
+  }
+  assert(!dnd_audio_dispose(clip));
+  input(root, "break.dndsound", NULL);
+  clip = start(14, 0, 8192);
+  assert(clip && complete(clip) == 1);
+  player = dnd_audio_bank_open(clip, ride, 3);
+  assert(player > 0);
+  // A true condition wins even on the last scheduled pass.
+  for (int initial = 2; initial <= 4; initial++) {
+    int count = initial > 3 ? 3 : initial;
+    assert(dnd_audio_bank_command(clip, player, 5, passes, initial) == 1);
+    assert(dnd_audio_bank_command(clip, player, 1, NULL, 0) > 0);
+    assert(dnd_audio_decode(decoder, buf, 10) == (unsigned)count + 1);
+    for (int i = 0; i < count; i++)
+      assert(sample(buf, i) == 10);
+    assert(sample(buf, count) == (initial > 3 ? 30 : 20));
+    assert(dnd_audio_bank_command(clip, player, 15, verse, 0) == count);
+    assert(dnd_audio_bank_command(clip, player, 22, NULL, 0) == 0);
+  }
+  assert(!dnd_audio_dispose(clip));
+  free(math);
+  free(a);
+  free(y);
+  free(mode);
+  free(high);
+  free(score);
+  free(bell);
+  free(ride);
+  free(zone);
+  free(rain);
+  free(verse);
+  free(passes);
+}
 int main(int argc, char **argv) {
   assert(argc == 2);
   const char *root = argv[1];
+  check_bank(root);
   for (int channels = 1; channels <= 2; channels++)
     for (int version = 0x300; version <= 0x500; version += 0x100) {
       char name[64];
@@ -397,6 +530,8 @@ int main(int argc, char **argv) {
   assert(complete(memory_token)==1&&!dnd_audio_dispose(memory_token));
   input(root,"stereo.afc",NULL);
   memory_token=start(3,0,1024*1024);assert(memory_token&&complete(memory_token)==1);
+  /* Playback needs the source and its span. Validation scratch has gone. */
+  assert((unsigned)dnd_audio_stat(memory_token,8)==files[0].size+sizeof(DndAudioSpan));
   assert(dnd_audio_stat(memory_token,2)==32000&&dnd_audio_stat(memory_token,3)==2);
   assert(dnd_audio_play(memory_token,0,1,1));uint8_t stereo[4];
   assert(dnd_audio_decode(&decoder[0],stereo,1)==1);

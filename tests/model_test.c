@@ -33,7 +33,7 @@ static void corrupt_cases(const char *root, const unsigned char *original,
   assert(data);
   char path[1024];
   snprintf(path, sizeof(path), "%s/sd/malformed.dndmodel", root);
-  for (int test = 0; test < 6; test++) {
+  for (int test = 0; test < 8; test++) {
     memcpy(data, original, length);
     unsigned section = test == 0   ? 0
                        : test == 1 ? 1
@@ -53,6 +53,12 @@ static void corrupt_cases(const char *root, const unsigned char *original,
       put(data + off + 84, 3); /* unknown track property */
     if (test == 4)
       put(data + off + 4, 3); /* unsupported texture dimension */
+    if (test >= 6) {
+      dir = data + 16 + 3 * 16;
+      off = dnd_model_u32(dir + 4);
+      size = dnd_model_u32(dir + 8);
+      put(data + off + 24, test == 6 ? 0x0e00 : 0x0e02); /* wrong payload/format */
+    }
     if (test == 5)
       put(dir + 4, 160); /* overlapping directory ranges */
     else
@@ -412,6 +418,10 @@ int main(int argc, char **argv) {
   static unsigned char memory[128 * 1024];
   dnd_managed_heap_init(&heap, memory, sizeof(memory));
   assert(dnd_storage_mount(2));
+  int compressed = load("sd:/cmpr.dndmodel");
+  DndTexture *cmpr = dnd_model_find(compressed, false)->texture;
+  assert(cmpr->format == 14 && cmpr->size == 32 && cmpr->width == 4);
+  assert(!dnd_model_dispose(compressed));
   int m = load("sd:/animated.dndmodel"),
       a = dnd_model_instance(m, 4 * 1024 * 1024),
       b = dnd_model_instance(m, 4 * 1024 * 1024);
@@ -562,7 +572,11 @@ int main(int argc, char **argv) {
   assert(gx_model&&gx_model->materials==2&&gx_model->material[1].secondary>=0&&gx_model->material[1].combiner==2);
   unsigned char *bad_gx=malloc(gx_model->length);assert(bad_gx);
   for(int invalid=0;invalid<3;invalid++){
-    memcpy(bad_gx,gx_model->package,gx_model->length);
+    for(unsigned offset=0;offset<gx_model->length;) {
+      unsigned bytes=gx_model->length-offset;if(bytes>buffer->length)bytes=buffer->length;
+      assert(dnd_model_copy(imported_gx,(int)offset,buffer,(int)bytes,0)==0);
+      memcpy(bad_gx+offset,buffer->data,bytes);offset+=bytes;
+    }
     unsigned off=dnd_model_u32(bad_gx+52),size=dnd_model_u32(bad_gx+56);
     unsigned at=off+4+40;
     if(invalid==0)put(bad_gx+at+32,9999); // out-of-range second texture

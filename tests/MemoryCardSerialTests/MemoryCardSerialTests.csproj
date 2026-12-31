@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../src/DolphinDotNet.Core/Dolphin/Storage/MemoryCardFlashId.cs" Link="MemoryCardFlashId.cs" />
+    <Compile Include="../../src/DolphinDotNet.Core/Dolphin/Storage/MemoryCardSerials.cs" Link="MemoryCardSerials.cs" />
+  </ItemGroup>
+</Project>

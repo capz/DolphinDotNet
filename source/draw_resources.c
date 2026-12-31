@@ -2,7 +2,7 @@
 #if !defined(DND_GAMECUBE_STORAGE)
 __attribute__((weak)) int dnd_device_display_stat(int kind){return kind==8?0:-1;}
 #endif
-#include "dnd_ipl_font.h"
+#include "dnd_platform_font.h"
 #include "dnd_async.h"
 #include "dnd_performance.h"
 #include "dnd_crc32.h"
@@ -16,8 +16,8 @@ __attribute__((weak)) int dnd_device_display_stat(int kind){return kind==8?0:-1;
 #include "dnd_texture_png.h"
 /* Isolated host fixtures can link texture/resource plumbing without GX. */
 #if !defined(DND_GAMECUBE_STORAGE)
-__attribute__((weak)) void dnd_ipl_font_shutdown(void){}
-__attribute__((weak)) int dnd_ipl_font_build(uint8_t *a,size_t b,int32_t *m,size_t n){(void)a;(void)b;(void)m;(void)n;return 0;}
+__attribute__((weak)) void dnd_platform_font_shutdown(void){}
+__attribute__((weak)) int dnd_platform_font_build(uint8_t *a,size_t b,int32_t *m,size_t n){(void)a;(void)b;(void)m;(void)n;return 0;}
 __attribute__((weak)) void dnd_draw_backend_publish_texture(void){}
 __attribute__((weak)) void dnd_draw_backend_mesh_changed(void){}
 __attribute__((weak)) void dnd_draw_backend_2d_projection(float w,float h){dnd_draw_backend_2d((int)w,(int)h);}
@@ -34,7 +34,7 @@ typedef struct {
     void *allocation;
     unsigned char *data;
     int kind,bytes,generation;
-    bool pending,io_busy;
+    bool pending,io_busy,platform_font;
     bool uniform_color;
     uint32_t mesh_color;
     int holds,geometry,extra_bytes;
@@ -49,6 +49,14 @@ typedef struct {
     int width,height,format,linear,vertices,indices,dynamic,capacity,count,texture,blend,draws,flushes;
 } Resource;
 static Resource slots[SLOTS];
+/* One lazy allocation across all firmware font handles. Sampler state,
+ * generations and deferred retirement remain local to each texture slot. */
+typedef struct {
+    int references;
+    int32_t metadata[DND_PLATFORM_METADATA];
+    unsigned char pixels[DND_PLATFORM_BYTES+31];
+} PlatformAtlas;
+static PlatformAtlas *platform_atlas;
 static int total_bytes,active_canvas;
 static float identity[16]={1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
 static DndDrawVertex staging[768];
@@ -75,24 +83,42 @@ int dnd_effect_resolve(int token,const DndDrawEffect **result) {
     *result=(const DndDrawEffect*)resource->data;
     return 0;
 }
+/* release() clears all fields except the generation. Publish a new token
+ * only after its allocation succeeds, including when reusing shared pixels. */
+static Resource *available_slot(void) {
+    if(dnd_raw_depth())return NULL;
+    for(int i=0;i<SLOTS;i++)
+        if(!slots[i].kind && slots[i].generation<0x1fffff)return &slots[i];
+    return NULL;
+}
+static int activate_slot(Resource *r,int kind) {
+    r->generation++;r->kind=kind;r->levels=1;
+    return (r->generation<<10)|((int)(r-slots)+1);
+}
+static unsigned char *aligned_data(void *base,int alignment) {
+    return (unsigned char*)(((uintptr_t)base+(unsigned)alignment-1)&~((uintptr_t)alignment-1));
+}
+static bool allocate_data(Resource *r,int bytes,int alignment) {
+    if(bytes<=0 || bytes>BUDGET-total_bytes || alignment<32 || alignment>4096 || (alignment&(alignment-1)))return false;
+    size_t padded=((size_t)bytes+31)&~(size_t)31;
+    void *base=malloc(padded+(unsigned)alignment-1);
+    if(!base)return false;
+    r->bytes=bytes;r->allocation=base;r->data=aligned_data(base,alignment);
+    memset(r->data,0,padded);total_bytes+=bytes;
+    return true;
+}
 static int create(int kind,int bytes,int alignment) {
-    if(dnd_raw_depth() || bytes<=0 || bytes>BUDGET-total_bytes || alignment<32 || alignment>4096 || (alignment&(alignment-1))) return 0;
-    for(int i=0;i<SLOTS;i++) if(!slots[i].kind && slots[i].generation<0x1fffff) {
-        Resource *r=&slots[i];
-        size_t padded=((size_t)bytes+31)&~(size_t)31;
-        void *base=malloc(padded+(unsigned)alignment-1);
-        if(!base) return 0;
-        int generation=r->generation+1;
-        memset(r,0,sizeof(*r)); r->generation=generation; r->kind=kind; r->levels=1; r->bytes=bytes; r->allocation=base;
-        r->data=(unsigned char*)(((uintptr_t)base+(unsigned)alignment-1)&~((uintptr_t)alignment-1));
-        memset(r->data,0,padded); total_bytes+=bytes;
-        return (generation<<10)|(i+1);
-    }
-    return 0;
+    Resource *r=available_slot();
+    if(!r||!allocate_data(r,bytes,alignment))return 0;
+    return activate_slot(r,kind);
 }
 static void release(Resource *r) {
     int parent=r->geometry;
-    total_bytes-=r->bytes+r->extra_bytes;free(r->command_allocation);free(r->allocation);
+    if(!r->platform_font || --platform_atlas->references==0){
+        if(r->platform_font)platform_atlas=NULL;
+        total_bytes-=r->bytes;free(r->allocation);
+    }
+    total_bytes-=r->extra_bytes;free(r->command_allocation);
     int generation=r->generation;memset(r,0,sizeof(*r));r->generation=generation;
     Resource *base=parent?held_geometry(parent):NULL;
     if(base&&--base->holds==0&&base->pending)release(base);
@@ -129,7 +155,7 @@ uint64_t dnd_buffer_held_address(int token,int offset,int count) {
        offset>r->bytes || count>r->bytes-offset)return 0;
     return (uint64_t)(uintptr_t)(r->data+offset);
 }
-void dnd_draw_shutdown(void) { active_canvas=0;for(int i=0;i<SLOTS;i++) if(slots[i].kind) release(&slots[i]);dnd_ipl_font_shutdown(); }
+void dnd_draw_shutdown(void) { active_canvas=0;for(int i=0;i<SLOTS;i++) if(slots[i].kind) release(&slots[i]);dnd_platform_font_shutdown(); }
 int dnd_draw_live(void) { int n=0;for(int i=0;i<SLOTS;i++) if(slots[i].kind)n++;return n; }
 int dnd_draw_total_bytes(void) { return total_bytes; }
 int dnd_draw_bytes(int token) { Resource *r=find(token,0);return r?r->bytes+r->extra_bytes:-1; }
@@ -182,18 +208,32 @@ static int texture_size(int w,int h,int format) {
     return ((w+bw-1)/bw)*((h+bh-1)/bh)*bytes;
 }
 static uint32_t le32(const unsigned char *p) { return (uint32_t)p[0]|(uint32_t)p[1]<<8|(uint32_t)p[2]<<16|(uint32_t)p[3]<<24; }
-int dnd_texture_ipl_font(DndArray *metadata,int linear) {
+int dnd_texture_platform_font(DndArray *metadata,int linear) {
     dnd_async_require_application_thread();
-    if(dnd_exception_pending()||dnd_device_active()||!metadata||metadata->element_size!=4||metadata->elements_are_references||metadata->length!=DND_IPL_METADATA||(linear!=0&&linear!=1))return 0;
-    int bytes=DND_IPL_WIDTH*DND_IPL_HEIGHT*2,token=create(TEXTURE,bytes,32);Resource *r=find(token,TEXTURE);
+    if(dnd_exception_pending()||dnd_device_active()||!metadata||metadata->element_size!=4||metadata->elements_are_references||metadata->length!=DND_PLATFORM_METADATA||(linear!=0&&linear!=1))return 0;
+    if(!platform_atlas && DND_PLATFORM_BYTES>BUDGET-total_bytes)return 0;
+    Resource *r=available_slot();
     if(!r)return 0;
-    if(!dnd_ipl_font_build(r->data,(size_t)bytes,(int32_t*)metadata->data,metadata->length)){release(r);return 0;}
-    r->width=DND_IPL_WIDTH;r->height=DND_IPL_HEIGHT;r->format=3;r->linear=linear!=0;r->levels=1;
-    dnd_draw_backend_flush(r->data,bytes,2);return token;
+    if(!platform_atlas){
+        PlatformAtlas *atlas=malloc(sizeof(*atlas));
+        if(!atlas)return 0;
+        unsigned char *data=aligned_data(atlas->pixels,32);
+        if(!dnd_platform_font_build(data,DND_PLATFORM_BYTES,atlas->metadata,DND_PLATFORM_METADATA)){
+            free(atlas);return 0;
+        }
+        dnd_draw_backend_flush(data,DND_PLATFORM_BYTES,2);
+        atlas->references=0;platform_atlas=atlas;total_bytes+=DND_PLATFORM_BYTES;
+    }
+    platform_atlas->references++;
+    memcpy(metadata->data,platform_atlas->metadata,sizeof(platform_atlas->metadata));
+    r->platform_font=true;r->allocation=platform_atlas;r->data=aligned_data(platform_atlas->pixels,32);
+    r->bytes=DND_PLATFORM_BYTES;r->width=DND_PLATFORM_WIDTH;r->height=DND_PLATFORM_HEIGHT;
+    r->format=2;r->linear=linear!=0;
+    return activate_slot(r,TEXTURE);
 }
-int dnd_texture_package(DndArray *a,int linear) {
-    if(dnd_device_active() || !a || a->element_size!=1 || a->elements_are_references || a->length<32) return 0;
-    const unsigned char *p=a->data;
+static int texture_package(DndArray *a,int linear,unsigned offset) {
+    if(dnd_device_active() || !a || a->element_size!=1 || a->elements_are_references || a->length<offset+32) return 0;
+    const unsigned char *p=a->data+offset;
     unsigned version=le32(p+4),levels=version==1?1:le32(p+24);
     if(memcmp(p,"DNTX",4) || (version!=1&&version!=2) || le32(p+28)!=0 ||
        (version==1&&le32(p+24)!=0) || levels<1 || levels>11)return 0;
@@ -209,11 +249,15 @@ int dnd_texture_package(DndArray *a,int linear) {
             bytes+=texture_size(mw,mh,format);
         }
     }
-    if(le32(p+20)!=(uint32_t)bytes || a->length-32!=(unsigned)bytes)return 0;
+    if(le32(p+20)!=(uint32_t)bytes || a->length-offset-32!=(unsigned)bytes)return 0;
     int token=create(TEXTURE,bytes,32);Resource *r=find(token,TEXTURE);if(!r)return 0;
     r->levels=(int)levels;r->width=w;r->height=h;r->format=format;r->linear=linear!=0;memcpy(r->data,p+32,(size_t)bytes);
     dnd_draw_backend_flush(r->data,bytes,2);return token;
 }
+int dnd_texture_package(DndArray *a,int linear) {return texture_package(a,linear,0);}
+/* The managed reader validates DNFT metadata. Read its embedded DNTX directly
+ * to avoid a second full package allocation on the managed heap. */
+int dnd_texture_font_package(DndArray *a,int linear) {return texture_package(a,linear,32);}
 /* Allocates GX-native tiled texture storage; upload only between frames. */
 int dnd_texture_allocate_native(int w,int h,int format,int linear) {
     int bytes=texture_size(w,h,format);
@@ -225,6 +269,18 @@ int dnd_texture_allocate_native(int w,int h,int format,int linear) {
     dnd_draw_backend_flush(r->data,bytes,2);
     return token;
 }
+/* Full replacements need private storage but never need the original pixels.
+ * The last handle can take ownership of the existing allocation in place. */
+static bool detach_font(Resource *r) {
+    if(!r->platform_font)return true;
+    if(platform_atlas->references==1)platform_atlas=NULL;
+    else {
+        if(!allocate_data(r,r->bytes,32))return false;
+        platform_atlas->references--;
+    }
+    r->platform_font=false;
+    return true;
+}
 int dnd_texture_update_native(int token,DndArray *payload,int source_offset,int count) {
     Resource *r=find(token,TEXTURE);
     if(dnd_device_active() || dnd_raw_depth() || !r || !payload ||
@@ -234,6 +290,7 @@ int dnd_texture_update_native(int token,DndArray *payload,int source_offset,int 
        (uint32_t)count>payload->length-(uint32_t)source_offset)return -1;
     /* Conservative synchronization: prevent stale queued GX reads before replacement. */
     dnd_draw_backend_wait();
+    if(!detach_font(r))return -1;
     memcpy(r->data,(unsigned char*)payload->data+source_offset,(size_t)count);
     dnd_draw_backend_flush(r->data,count,2);
     return 0;
@@ -246,6 +303,7 @@ int dnd_texture_update_buffer(int texture_token,int buffer_token,int source_offs
        source_offset<0 || count!=texture->bytes || source_offset>source->bytes ||
        count>source->bytes-source_offset)return -1;
     dnd_draw_backend_wait();
+    if(!detach_font(texture))return -1;
     memcpy(texture->data,source->data+source_offset,(size_t)count);
     dnd_draw_backend_flush(texture->data,count,2);
     return 0;
@@ -254,7 +312,7 @@ int dnd_texture_update_buffer(int texture_token,int buffer_token,int source_offs
  * bound in any in-flight GPU command. Do not touch GX on the worker executor. */
 int dnd_texture_stage_array(int token,DndArray *payload,int offset,int count) {
     Resource *r=find(token,TEXTURE);
-    if(!r || !payload || payload->elements_are_references || payload->element_size!=1 ||
+    if(!r || r->platform_font || !payload || payload->elements_are_references || payload->element_size!=1 ||
        offset<0 || count!=r->bytes || (uint32_t)offset>payload->length ||
        (uint32_t)count>payload->length-(uint32_t)offset)return -1;
     memcpy(r->data,(unsigned char*)payload->data+offset,(size_t)count);
@@ -262,7 +320,7 @@ int dnd_texture_stage_array(int token,DndArray *payload,int offset,int count) {
 }
 int dnd_texture_stage_buffer(int token,int buffer_token,int offset,int count) {
     Resource *r=find(token,TEXTURE);
-    if(!r||offset<0||count!=r->bytes)return -1;
+    if(!r||r->platform_font||offset<0||count!=r->bytes)return -1;
     /* Held native source stays readable even if managed Dispose occurred
      * after the asynchronous transfer was queued. */
     uint64_t address=dnd_buffer_held_address(buffer_token,offset,count);
@@ -309,7 +367,21 @@ int dnd_texture_create(int w,int h,DndArray *rgba,int linear) {
     if(texture_size(w,h,6)<0 || !rgba || rgba->element_size!=1 || rgba->elements_are_references || rgba->length!=(uint32_t)(w*h*4))return 0;
     return texture_rgba(w,h,rgba->data,linear);
 }
-int dnd_texture_png(DndArray *png,int linear) {
+static int texture_alpha(int w,int h,const unsigned char *rgba,int linear) {
+    int bytes=texture_size(w,h,2);
+    int token=create(TEXTURE,bytes,32);
+    Resource *r=find(token,TEXTURE);
+    if(!r)return 0;
+    r->width=w;r->height=h;r->format=2;r->linear=linear!=0;
+    unsigned char *out=r->data;
+    for(int ty=0;ty<h;ty+=4)for(int tx=0;tx<w;tx+=8)
+        for(int y=ty;y<ty+4;y++)for(int x=tx;x<tx+8;x++){
+            unsigned a=x<w&&y<h?rgba[4*(y*w+x)+3]:0;
+            *out++=(unsigned char)((a+8)/17*16+15);
+        }
+    dnd_draw_backend_flush(r->data,bytes,2);return token;
+}
+static int texture_png(DndArray *png,int linear,bool mask) {
     if(dnd_device_active() || dnd_raw_depth() || !png || png->element_size!=1 || png->elements_are_references || png->length>1024*1024)return 0;
     const unsigned char *data=png->data;
     if(!png_envelope(data,png->length))return 0;
@@ -317,10 +389,12 @@ int dnd_texture_png(DndArray *png,int linear) {
     if(!stbi_info_from_memory(data,(int)png->length,&w,&h,&channels) || texture_size(w,h,6)<0)return 0;
     unsigned char *rgba=stbi_load_from_memory(data,(int)png->length,&w,&h,&channels,4);
     if(!rgba)return 0;
-    int token=texture_rgba(w,h,rgba,linear);
+    int token=mask?texture_alpha(w,h,rgba,linear):texture_rgba(w,h,rgba,linear);
     stbi_image_free(rgba);
     return token;
 }
+int dnd_texture_png(DndArray *png,int linear) {return texture_png(png,linear,false);}
+int dnd_texture_png_alpha(DndArray *png,int linear) {return texture_png(png,linear,true);}
 int dnd_texture_dimension(int token,int axis) { Resource *r=find(token,TEXTURE);return !r?-1:axis==0?r->width:axis==1?r->height:axis==3?r->levels:r->format; }
 static bool matrix(DndArray *a,float *out) {
     if(!a || a->element_size!=4 || a->elements_are_references || a->length!=16) return false;

@@ -6,7 +6,7 @@ public enum MountKind { BlockVolume=1, Disc=2, DiscImage=3 }
 public enum FileSystemFormat { Automatic=0, Fat=1, ExFat=2 }
 public enum MountState { NeverMounted=0, Mounted=1, Unmounted=2, Unavailable=3 }
 public enum MountPresence { Absent=0, Present=1, Busy=2, Unknown=3, Unsupported=4 }
-public enum MountFailure { None=0, NoPreviousConfiguration=1, Unavailable=2, Busy=3, ConfigurationConflict=4, Unsupported=5, InvalidConfiguration=6, IoError=7 }
+public enum MountFailure { None=0, NoPreviousConfiguration=1, Unavailable=2, Busy=3, ConfigurationConflict=4, Unsupported=5, InvalidConfiguration=6, IoError=7, ReadOnly=8, AccessDenied=9, NoSpace=10, DirectoryNotFound=11 }
 public enum MountChangeReason { Mounted=1, Unmounted=2, Removed=3, HistoryLost=4 }
 
 /// <summary>Immutable, reusable mount recipe. A successful snapshot contains
@@ -58,7 +58,7 @@ public sealed class MountInfo
     public MountState State {get;}
     public MountPresence Presence {get;}
     public bool IsMounted=>State==MountState.Mounted;
-    public bool IsReadOnly=>Device==StorageDevice.DvdDrive;
+    public bool IsReadOnly=>Device==StorageDevice.DvdDrive || (int)Device>=(int)StorageDevice.FlippyDrive;
     public string RootPath=>Storage.Root(Device);
     public MountConfiguration? LastSuccessfulConfiguration {get;}
     public long MountId {get;}
@@ -153,18 +153,21 @@ public static partial class Storage
     internal static void ValidateFileSystemDevice(StorageDevice device)
     {
         int d=(int)device;
-        if(d<0||d>6||d==4||d==5)throw new ArgumentException("Not a filesystem device.","device");
+        if(d<0||d>(int)StorageDevice.FlippyFlash||d==4||d==5)throw new ArgumentException("Not a filesystem device.","device");
     }
     internal static string Root(StorageDevice device)
     {
         ValidateFileSystemDevice(device);
         return device==StorageDevice.SdSlotA?"carda:/":device==StorageDevice.SdSlotB?"cardb:/":
-            device==StorageDevice.SdSerialPort2?"sd:/":device==StorageDevice.DvdDrive?"dvd:/":"gcloader:/";
+            device==StorageDevice.SdSerialPort2?"sd:/":device==StorageDevice.DvdDrive?"dvd:/":
+            device==StorageDevice.GcLoader?"gcloader:/":device==StorageDevice.FlippyDrive?"fldrv:/":
+            device==StorageDevice.WiikeyFusion?"wkf:/":"fdffs:/";
     }
     public static MountInfo GetMountInfo(StorageDevice device)
     {ValidateFileSystemDevice(device);return new MountInfo(NativeStorage.MountSnapshot((int)device));}
     public static MountInfo[] GetMounts()=>new[]{GetMountInfo(StorageDevice.SdSlotA),GetMountInfo(StorageDevice.SdSlotB),
-        GetMountInfo(StorageDevice.SdSerialPort2),GetMountInfo(StorageDevice.DvdDrive),GetMountInfo(StorageDevice.GcLoader)};
+        GetMountInfo(StorageDevice.SdSerialPort2),GetMountInfo(StorageDevice.DvdDrive),GetMountInfo(StorageDevice.GcLoader),
+        GetMountInfo(StorageDevice.FlippyDrive),GetMountInfo(StorageDevice.WiikeyFusion),GetMountInfo(StorageDevice.FlippyFlash)};
     /// <summary>Most recent successful mount, including one since unmounted.
     /// Failed attempts, idempotent mounts and unmounts do not reorder it.</summary>
     public static MountInfo? GetLastMount()
@@ -187,6 +190,49 @@ public static partial class Storage
             c.PartitionLba,(int)c.FileSystem,c.CachePages,c.SectorsPerPage,s==null?-1:(int)s.Device,
             s==null?-1:s.PartitionLba,s==null?0:(int)s.FileSystem,s==null?0:s.CachePages,s==null?0:s.SectorsPerPage));
     }
+    /// <summary>Require write access to an existing directory on a mounted volume.
+    /// The probe creates, writes and removes a private file. Existing mounts are borrowed.
+    /// This does not reserve space or guarantee that a later write will succeed.</summary>
+    public static MountResult MountWritable(string directory)
+    {
+        if(directory==null)throw new ArgumentNullException("directory");
+        int colon=directory.IndexOf(':');
+        if(colon<1 || colon+1>=directory.Length || directory[colon+1]!='/')
+            return new MountResult(MountFailure.InvalidConfiguration,null);
+        int device=Dolphin.IO.LaunchContentPaths.Device(directory.Substring(0,colon));
+        if(device<0)return new MountResult(MountFailure.Unsupported,null);
+        string relative=directory.Substring(colon+2);
+        if(!Dolphin.IO.LaunchContentPaths.ValidRelative(relative,true))
+            return new MountResult(MountFailure.InvalidConfiguration,null);
+        return MountWritable((StorageDevice)device,relative);
+    }
+
+    public static MountResult MountWritable(StorageDevice device,string directory="")
+    {
+        if(device==StorageDevice.DvdDrive)return new MountResult(MountFailure.ReadOnly,null);
+        if(device==StorageDevice.MemoryCardSlotA||device==StorageDevice.MemoryCardSlotB||
+           (int)device<0||(int)device>(int)StorageDevice.FlippyFlash)
+            return new MountResult(MountFailure.Unsupported,null);
+        return MountWritable(MountConfiguration.BlockVolume(device),directory);
+    }
+
+    public static MountResult MountWritable(MountConfiguration configuration,string directory="")
+    {
+        if(configuration==null)throw new ArgumentNullException("configuration");
+        if(directory==null||!Dolphin.IO.LaunchContentPaths.ValidRelative(directory,true))
+            return new MountResult(MountFailure.InvalidConfiguration,null);
+        var device=configuration.Device;
+        if(device==StorageDevice.DvdDrive||(int)device>=(int)StorageDevice.FlippyDrive)
+            return new MountResult(MountFailure.ReadOnly,null);
+        bool borrowed=IsMounted(device);
+        var result=Mount(configuration);
+        if(!result.Succeeded)return result;
+        var failure=(MountFailure)NativeStorage.ProbeWritable((int)device,directory);
+        if(failure==MountFailure.None)return result;
+        if(!borrowed)Unmount(device);
+        return new MountResult(failure,null);
+    }
+
     public static MountResult Remount(StorageDevice device)
     {ValidateFileSystemDevice(device);return MountOutcome(device,NativeStorage.Remount((int)device));}
     /// <summary>Observe removal and deliver at most 17 queued changes on the

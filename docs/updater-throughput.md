@@ -1,11 +1,15 @@
 # Sequential updater throughput changes
 
 Stage 1 adds opt-in `make DND_BBA_TCP_WINDOW_BYTES=32768` to GameCube network
-bundles. Zero (the default) retains the installed library. The updater enables
+bundles. The default 2,920-byte window now uses the corrected receive ring;
+zero explicitly retains the installed library. The updater enables
 32 KiB explicitly. The native library is rebuilt from libogc2 revision
 094b250f1e978d37789f18ffc2d3c9c2325062f8; the pinned toolchain's libversion.h
 identifies this same revision (r2442.094b250). No binary patching or toolchain
 installation changes are used. All BBA translation units use the same window.
+The receive driver treats page 15 as the last adapter RAM page and rejects
+descriptors outside the ring, so malformed packets cannot stall the EXI receive
+interrupt. The source checkout is shared with the verified EXI overlay.
 
 The unscaled window is bounded to 2920..65535; 65536 is rejected. Global pools
 remain at 128 pbufs of 1600 bytes, 128 TCP segments and the existing 192 KiB lwIP

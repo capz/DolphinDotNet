@@ -16,6 +16,9 @@ typedef struct {
   DndAudioSpan *span;
   int coefficients[2][16], history[2][2];
   unsigned adx_version, adx_type;
+  /* Optional native producer for a single arrangement voice. */
+  unsigned (*render)(void *, uint8_t *, unsigned);
+  void *context;
 } DndAudioSource;
 typedef struct {
   unsigned position, span, cursor, cached;

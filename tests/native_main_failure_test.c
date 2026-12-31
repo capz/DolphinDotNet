@@ -19,8 +19,8 @@ static DndException error = { .object={ .type=&DND_TYPE_EXCEPTION } };
 void dnd_platform_init(void) {}
 void dnd_managed_heap_init(DndManagedHeap *h,void *m,size_t n) {(void)h;(void)m;(void)n;}
 intptr_t dnd_aot_entry(DndManagedHeap *h) {(void)h;return entry_result;}
-#ifdef DND_IPL_AUDIO
-void dnd_ipl_player_shutdown(void) {strcat(cleanup,"ipl ");}
+#ifdef DND_PLATFORM_AUDIO
+void dnd_platform_player_shutdown(void) {strcat(cleanup,"ipl ");}
 #endif
 #ifdef DND_FEATURE_AUDIO
 void dnd_audio_shutdown(void) {strcat(cleanup,"audio ");}
@@ -64,7 +64,7 @@ static void run(int result,bool exception) {
     waited=reset=false;output[0]=cleanup[0]=0;
     if(setjmp(stopped)==0)assert(dnd_native_main(0,NULL)==0);
     char expected[sizeof(cleanup)]="";
-#ifdef DND_IPL_AUDIO
+#ifdef DND_PLATFORM_AUDIO
     strcat(expected,"ipl ");
 #endif
 #ifdef DND_FEATURE_AUDIO

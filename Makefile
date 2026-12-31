@@ -20,6 +20,8 @@ CFLAGS := -DDND_GAMECUBE_STORAGE -g -O2 -fstack-usage -Wall -Wextra $(MACHDEP) $
 # Explicitly opt in for standalone native debug builds; release behavior is unchanged.
 DND_MANAGED_HEAP_BYTES ?= 262144
 CFLAGS += -DDND_MANAGED_HEAP_BYTES=$(DND_MANAGED_HEAP_BYTES)
+DND_MODEL_PACKAGE_COMPACTION ?= 0
+CFLAGS += -DDND_MODEL_PACKAGE_COMPACTION=$(DND_MODEL_PACKAGE_COMPACTION)
 CXXFLAGS := $(CFLAGS)
 LDFLAGS := -g $(MACHDEP) -Wl,-Map,$(notdir $@).map
 ifeq ($(DND_DEBUG_AUTOMATION),1)

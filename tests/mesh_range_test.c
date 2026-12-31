@@ -33,5 +33,13 @@ int main(void){
  index[2]=2;token=dnd_mesh_create_range(v,3,NULL,0,2,0);assert(token);
  assert(dnd_draw_bytes(token)==3*36);assert(dnd_draw_release(token)==0);
  assert(dnd_draw_total_bytes()==0);free(v);free(i);
+ /* Texture-vertex ranges upload only the valid prefix and own their copy. */
+ v=array(6,24);memcpy(v->data+3*24,&invalid,4);
+ token=dnd_mesh_create_range(v,3,NULL,0,1,0);assert(token);
+ assert(dnd_draw_bytes(token)==3*36);
+ memset(v->data,0xff,3*24); /* Mutation cannot invalidate the native mesh. */
+ assert(dnd_draw_release(token)==0);
+ assert(dnd_mesh_create(v,NULL,1,0)==0);
+ assert(dnd_draw_total_bytes()==0);free(v);
  puts("Mesh used ranges: prefix copy, exact accounting, invalid tail, bounds and active-frame rejection passed.");
 }

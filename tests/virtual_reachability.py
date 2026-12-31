@@ -5,7 +5,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 COMPILER = ROOT / "tools/DolphinDotNet.Compiler/bin/Release/net8.0/DolphinDotNet.Compiler.dll"
-PROJECT = ROOT / "tests/VirtualReachabilitySmoke"
+PROJECT = ROOT / "tests/SparseVirtualSmoke"
 
 
 def run(*args):
@@ -14,7 +14,7 @@ def run(*args):
 
 def check(directory, asynchronous):
     run("dotnet", "build", PROJECT, "-c", "Release", f"-p:ExerciseAsync={str(asynchronous).lower()}")
-    assembly = PROJECT / "bin/Release/net8.0/VirtualReachabilitySmoke.dll"
+    assembly = PROJECT / "bin/Release/net8.0/SparseVirtualSmoke.dll"
     binary = directory / ("async" if asynchronous else "sync")
     generated = binary.with_suffix(".c")
     run("dotnet", COMPILER, "--aot", assembly, generated)

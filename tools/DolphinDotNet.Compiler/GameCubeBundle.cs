@@ -104,6 +104,10 @@ internal static class GameCubeBundle
             x.Name is "networking" or "storage" or "graphics" or "input" or "aram" or "audio"))
             throw new NotSupportedException("Wii U target requires wut-native adapters for I/O, graphics and input. GameCube libogc2 code cannot be linked into an RPX.");
 
+        bool aramMusic = reachable.Contains("Dolphin.Audio.AramMusic", StringComparer.Ordinal) ||
+                         reachable.Contains("Dolphin.Audio.AramSound", StringComparer.Ordinal);
+        if (platform != "gamecube" && aramMusic)
+            throw new NotSupportedException("Resident ARAM audio requires GameCube.");
         if (platform != "gamecube" && reachable.Contains("Dolphin.IO.LaunchContext", StringComparer.Ordinal))
             throw new NotSupportedException("Dolphin.IO.LaunchContext currently supports GameCube incoming launcher arguments only.");
         if (platform != "gamecube" && reachable.Any(t => t is "Dolphin.IO.DolLauncher" or "Dolphin.IO.NativeDol" or "Dolphin.IO.PreparedDol"))
@@ -114,6 +118,7 @@ internal static class GameCubeBundle
         if (nativeFeatures != null && platform != "gamecube")
             throw new NotSupportedException("--native-features requires the GameCube target.");
         var plan = platform == "gamecube" ? GameCubeFeatures.Resolve(compilation, debugSymbols, nativeFeatures) : null;
+        aramMusic |= plan?.Has("aram-audio") == true;
         bool full = plan == null || plan.Full;
         bool Include(string module) => full || plan!.Has(module);
         bool storage = Include("storage");
@@ -178,7 +183,8 @@ internal static class GameCubeBundle
             Directory.CreateDirectory(Path.Combine(directory, "vendor", "libogc2"));
             var scripts = new List<string> { "build_exi_overlay.sh", "verify_exi_source.py", "verify_video_source.py" };
             if (storage) scripts.AddRange(["build_fat_overlay.py", "prepare_fat_overlay.py"]);
-            if (network) scripts.Add("build_bba_overlay.py");
+            if (network) scripts.AddRange(["build_bba_overlay.py", "patch_bba_driver.py", "native_bba_rx.inc"]);
+            if (full || aramMusic) scripts.Add("build_aesnd_overlay.py");
             foreach (var file in scripts)
                 // Existing Windows checkouts and packaged compilers can still
                 // contain CRLF even with the repository's LF checkout rule.
@@ -300,8 +306,8 @@ internal static class GameCubeBundle
         var makefile = Makefile(platform, plan, sources, libs, usesNetworking: autoNetwork, tls: tls,
             usesEntropy: entropy, gdbTcp: gdbTcp != null, gdbUsb: gdbUsb != null,
             debugSymbols: debugSymbols, sampleControls: sampleControls, firmwareHeap: firmwareHeap,
-            systemAudio: plan?.Has("ipl-audio") == true || (full && reachable.Contains("Dolphin.System.SystemAudioSession")),
-            launchContext: plan?.Has("launch") == true || (full && reachable.Contains("Dolphin.IO.LaunchContext")));
+            systemAudio: plan?.Has("platform-audio") == true || (full && reachable.Contains("Dolphin.System.SystemAudioSession")),
+            launchContext: plan?.Has("launch") == true || (full && reachable.Contains("Dolphin.IO.LaunchContext")), aramMusic: aramMusic);
         File.WriteAllText(Path.Combine(directory, "Makefile"), makefile);
         var report = new StringBuilder();
         report.AppendLine("DolphinDotNet AOT Native Dependencies");
@@ -350,7 +356,7 @@ internal static class GameCubeBundle
 
     private static string Makefile(string platform, GameCubeFeatures? plan, string[] sources, string libs,
         bool usesNetworking, bool tls, bool usesEntropy, bool gdbTcp, bool gdbUsb,
-        bool debugSymbols, bool sampleControls, bool firmwareHeap, bool systemAudio, bool launchContext)
+        bool debugSymbols, bool sampleControls, bool firmwareHeap, bool systemAudio, bool launchContext, bool aramMusic)
     {
         var isWiiU = platform == "wiiu";
         var overlayTelemetry = debugSymbols && platform == "gamecube";
@@ -388,7 +394,8 @@ internal static class GameCubeBundle
             (overlayTelemetry ? " -DDND_DEBUG_TELEMETRY" : "") +
             (overlayTelemetry ? " -DDND_DEBUG_AUTOMATION" : "") +
             (sampleControls ? " -DDND_SAMPLE_CONTROLS" : "") + (tls ? " -DDND_TLS" : "") +
-            (usesEntropy ? " -DDND_PLATFORM_ENTROPY" : "") + (systemAudio ? " -DDND_IPL_AUDIO" : "") +
+            (usesEntropy ? " -DDND_PLATFORM_ENTROPY" : "") + (systemAudio ? " -DDND_PLATFORM_AUDIO" : "") +
+            (aramMusic ? " -DDND_ARAM_MUSIC" : "") +
             (launchContext ? " -DDND_CAPTURE_LAUNCH_ARGUMENTS" : ""));
         if (plan is { Full: false })
         {
@@ -399,6 +406,8 @@ internal static class GameCubeBundle
         {
             builder.AppendLine("DND_MANAGED_HEAP_BYTES ?= " + (firmwareHeap ? "8388608" : "262144"));
             builder.AppendLine("CFLAGS += -DDND_MANAGED_HEAP_BYTES=$(DND_MANAGED_HEAP_BYTES)");
+            builder.AppendLine("DND_MODEL_PACKAGE_COMPACTION ?= 0");
+            builder.AppendLine("CFLAGS += -DDND_MODEL_PACKAGE_COMPACTION=$(DND_MODEL_PACKAGE_COMPACTION)");
         }
         // Keep the reporting slot even when the app has not enabled/drawn the overlay yet.
         builder.AppendLine("LDFLAGS := " + (debugSymbols ? "-g3 -gdwarf-4" : "-g") +
@@ -427,13 +436,13 @@ internal static class GameCubeBundle
             "-L$(CURDIR)/build/exi-overlay " : "") + (fatOverlay ? "-L$(CURDIR)/build/fat-overlay " : "") + "-L" + library + "/lib");
         if (bbaOverlay)
         {
-            builder.AppendLine("DND_BBA_TCP_WINDOW_BYTES ?= 0");
+            builder.AppendLine("DND_BBA_TCP_WINDOW_BYTES ?= 2920");
             builder.AppendLine("ifneq ($(DND_BBA_TCP_WINDOW_BYTES),0)");
             builder.AppendLine("export BBA_OVERLAY := $(CURDIR)/build/bba-overlay/libbba.a");
             builder.AppendLine("export LIBPATHS := -L$(CURDIR)/build/bba-overlay $(LIBPATHS)");
             builder.AppendLine(".PHONY: dnd-bba");
             builder.AppendLine("dnd-bba: $(BUILD)");
-            builder.AppendLine("\t@python3 scripts/build_bba_overlay.py --window $(DND_BBA_TCP_WINDOW_BYTES)");
+            builder.AppendLine("\t@python3 scripts/build_bba_overlay.py --source \"$(or $(DND_EXI_SOURCE_DIR),build/exi-upstream)\" --window $(DND_BBA_TCP_WINDOW_BYTES)");
             builder.AppendLine("else");
             builder.AppendLine(".PHONY: dnd-bba");
             builder.AppendLine("dnd-bba:");
@@ -445,6 +454,14 @@ internal static class GameCubeBundle
             builder.AppendLine("export EXI_OVERLAY := $(CURDIR)/build/exi-overlay/libogc.a");
             builder.AppendLine("$(EXI_OVERLAY): scripts/build_exi_overlay.sh scripts/verify_exi_source.py scripts/verify_video_source.py vendor/libogc2/exi.c vendor/libogc2/video.c");
             builder.AppendLine("\t@bash scripts/build_exi_overlay.sh");
+            if (aramMusic)
+            {
+                builder.AppendLine(".PHONY: dnd-aesnd");
+                builder.AppendLine("dnd-aesnd: $(EXI_OVERLAY)");
+                builder.AppendLine("\t@python3 scripts/build_aesnd_overlay.py \"$(or $(DND_EXI_SOURCE_DIR),build/exi-upstream)\"");
+                builder.AppendLine("all: dnd-aesnd");
+            }
+            if (usesNetworking) builder.AppendLine("dnd-bba: $(EXI_OVERLAY)");
         }
         if (fatOverlay)
         {

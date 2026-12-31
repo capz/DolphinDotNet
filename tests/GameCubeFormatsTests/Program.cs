@@ -30,6 +30,7 @@ static class Program
     }
     static void Main()
     {
+        assertionCount += BtiTextureChecks.Run();
         Check(GameCubeBinary.AssetInt(0) == 0, "zero asset length");
         Check(GameCubeBinary.AssetInt(int.MaxValue) == int.MaxValue, "maximum asset length");
         Reject(() => GameCubeBinary.AssetInt(-1), "negative asset length");

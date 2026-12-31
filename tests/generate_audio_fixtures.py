@@ -119,3 +119,85 @@ p=adx(3);h(p,16,0);save('zero-cutoff.adx',p)
 p=bytearray(afc());h(p,8,32000)
 for frame in range(4):p[32+frame*9]=0;p[33+frame*9:41+frame*9]=bytes([0x11 if frame%2==0 else 0xee])*8
 save('stereo.afc',p)
+
+# DNB1 independent encoder for the Echo reader tests. Preserve frame 35's
+# ADX predictor history while alternating between two named ranges.
+def sound_bank(payload,codec,frames,channels,rate):
+ def row(*words):
+  return struct.pack('>'+'I'*len(words),*words)
+ def op(*words):
+  return row(*words).ljust(32,b'\0')
+ names=['click','bell','ride','passes','rain','zone','verse']
+ names_data=b''.join((struct.pack('>H',len(k))+k.encode('utf-16be')).ljust(128,b'\0') for k in names)
+ samples=row(0,1,13,0,0)+row(1,35,78,0,3)
+ graph=row(2,0,8,0,0,3)
+ variables=row(3,2,0x40400000)+row(4,0,0)+row(5,1,0)
+ nodes=[
+  op(4,6,1,0,1,6), # loop using passes
+  op(2,1,0,0x3f800000,4,2), # rain
+  op(3,2,0,1,3), # zone 1 -> bell, default -> click
+  op(1,0,5),op(1,1,5),op(5,0),op(1,0,7),op(0)]
+ tables=samples+graph+variables+b''.join(nodes)+row(0x3f800000,4)+names_data
+ return row(0x444e4231,64+len(tables),codec,rate,channels,frames,2,1,3,len(nodes),1,len(names)).ljust(64,b'\0')+tables+payload
+save('tone.dndsound',sound_bank(struct.pack('>100h',*range(100)),1,100,1,32000))
+save('compressed.dndsound',sound_bank(loop_adx(2,0x400),2,117,2,22050))
+
+# DNB2: two phase-aligned segments and a typed enum ID, independently written.
+def adaptive_bank():
+ def rows(*words):
+  return struct.pack('>'+'I'*len(words),*words)
+ names=['a','b','score','Intensity','mode','low','high','forest']
+ keys=b''.join((struct.pack('>H',len(k))+k.encode('utf-16be')).ljust(128,b'\0') for k in names)
+ samples=rows(0,0,50,0,0, 1,50,100,0,0)
+ graph=rows(2,0,4,0,0,1)
+ variables=rows(3,5,0)
+ nodes=rows(3,0,0,1,1,0,0,0, 1,0,0,1,0,0,0,0, 1,1,0,2,0,0,0,0, 7,0,0,0,0,0,0,0)
+ cases=rows(0x3f800000,2)
+ definitions=rows(4,0xff800000,0x7f800000,0,2,0)
+ options=rows(5,5,6,6)
+ music=rows(8,0,0,50,0,0,0,0,0,0)*2
+ tables=samples+graph+variables+nodes+cases+definitions+options+music+rows(0,0,0)+keys
+ return rows(0x444e4232,64+len(tables),1,32000,1,100,2,1,1,4,1,len(names),2,2,0,0)+tables+struct.pack('>100h',*range(100))
+save('adaptive.dndsound',adaptive_bank())
+
+# DNB2: run all four operations before the first audible frame.
+def arithmetic_bank():
+ def rows(*words):
+  return struct.pack('>'+'I'*len(words),*words)
+ def bits(x):
+  return struct.unpack('>I',struct.pack('>f',x))[0]
+ names=['tone','math','A','Y']
+ keys=b''.join((struct.pack('>H',len(k))+k.encode('utf-16be')).ljust(128,b'\0') for k in names)
+ samples=rows(0,0,4,0,0)
+ graph=rows(1,0,6,0,0,2)
+ variables=rows(2,1,bits(10), 3,1,bits(-2))
+ nodes=rows(8,0,0,bits(-2),1,0,0,0, 8,0,1,bits(-1),2,0,0,0,
+            8,0,2,bits(-2),3,0,0,0, 8,0,3,0,4,2,0,0,
+            1,0,5,0,0,0,0,0, 0,0,0,0,0,0,0,0)
+ definitions=b''.join(rows(i,bits(-100),bits(100),0,0,0) for i in [2,3])
+ tables=samples+graph+variables+nodes+definitions+rows(0,0,0)+keys
+ return rows(0x444e4232,64+len(tables),1,32000,1,4,1,1,2,6,0,len(names),0,0,0,0)+tables+struct.pack('>4h',12,13,14,15)
+save('arithmetic.dndsound',arithmetic_bank())
+
+# End pass reads the value just written by Arithmetic. Break and Done play
+# different single-frame ranges, so even a one-frame routing error is visible.
+def break_bank():
+ def rows(*words):
+  return struct.pack('>'+'I'*len(words),*words)
+ def bits(x):
+  return struct.unpack('>I',struct.pack('>f',x))[0]
+ names=['body','outro','done','ride','passes','verse']
+ keys=b''.join((struct.pack('>H',len(k))+k.encode('utf-16be')).ljust(128,b'\0') for k in names)
+ samples=rows(0,0,1,0,0, 1,1,2,0,0, 2,2,3,0,0)
+ graph=rows(3,0,7,0,0,1)
+ variable=rows(4,1,bits(2))
+ nodes=rows(4,5,0,3,1,5,0,0,  # Loop, at most three passes
+            1,0,2,0,0,0,0,0,  # Play body
+            8,0,1,bits(1),3,0,0,0,  # passes -= 1
+            9,0,3,bits(0),0,4,0,0,  # End pass, break if passes <= 0
+            1,1,6,0,0,0,0,0,  # Break -> outro
+            1,2,6,0,0,0,0,0,  # Done -> done
+            0,0,0,0,0,0,0,0)
+ tables=samples+graph+variable+nodes+rows(4,bits(-100),bits(100),0,0,0,0,0,0)+keys
+ return rows(0x444e4232,64+len(tables),1,32000,1,3,3,1,1,7,0,len(names),0,0,0,0)+tables+struct.pack('>3h',10,20,30)
+save('break.dndsound',break_bank())

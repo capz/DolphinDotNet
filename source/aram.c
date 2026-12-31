@@ -106,6 +106,13 @@ int dnd_aram_allocate(int length){
  return slots[free_slot].token;
 }
 int dnd_aram_retain(int token){int i=locate(token);if(i<0 || slots[i].closed)return -EINVAL;if(slots[i].holds==INT_MAX)return -EOVERFLOW;slots[i].holds++;return 0;}
+unsigned dnd_aram_hold_audio(int token,unsigned bytes){
+ int i=locate(token);
+ /* AESND reserves 32 voices with two 1152-byte buffers each. */
+ if(i<0 || first<0x4000u+32u*2*1152 || !bytes || bytes>(unsigned)slots[i].length ||
+    dnd_aram_retain(token))return 0;
+ return slots[i].offset;
+}
 int dnd_aram_release(int token){int i=locate(token);if(i<0 || slots[i].holds<=0)return -EINVAL;if(--slots[i].holds==0 && slots[i].closed)memset(slots+i,0,sizeof(slots[i]));return 0;}
 int dnd_aram_dispose(int token){int i=locate(token);if(i<0)return -EINVAL;slots[i].closed=true;if(!slots[i].holds)memset(slots+i,0,sizeof(slots[i]));return 0;}
 static void submit(bool write){

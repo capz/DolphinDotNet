@@ -2,7 +2,6 @@
 #include "dnd_aram.h"
 #include "dnd_draw.h"
 #include "dnd_model.h"
-#include "dnd_runtime_features.h"
 #include "dnd_storage.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -16,17 +15,13 @@ int main(int argc, char **argv) {
   dnd_managed_heap_init(&heap, memory, sizeof(memory));
   dnd_gc_set_stress(argc > 2);
   intptr_t result = dnd_value_aot_entry(&heap);
-  int aram_handles = 0;
-#ifdef DND_FEATURE_ARAM
-  aram_handles = dnd_aram_stat(4);
-#endif
   if (result || dnd_exception_pending() || dnd_model_live_handles() ||
-      dnd_fs_open_handles() || aram_handles || dnd_draw_live()) {
+      dnd_fs_open_handles() || dnd_aram_stat(4) || dnd_draw_live()) {
     fprintf(stderr,
             "model smoke result=%ld error=%d message=%s models=%d files=%d "
             "ARAM=%d\n",
             (long)result, dnd_exception_kind(), dnd_exception_message(),
-            dnd_model_live_handles(), dnd_fs_open_handles(), aram_handles);
+            dnd_model_live_handles(), dnd_fs_open_handles(), dnd_aram_stat(4));
     DndString *detail = dnd_exception_pending()
                            ? dnd_exception_get_message((DndException *)dnd_exception_object())
                            : NULL;

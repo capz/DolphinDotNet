@@ -14,6 +14,11 @@ void dnd_storage_unmount(int device);
 /* Bootstrap only, after managed executors stop. Closes owned handles and volumes. */
 void dnd_storage_shutdown(void);
 bool dnd_storage_is_mounted(int device);
+enum { DND_STORAGE_MEDIA_NONE, DND_STORAGE_MEDIA_SD, DND_STORAGE_MEDIA_SD_SP1,
+       DND_STORAGE_MEDIA_MMCE, DND_STORAGE_MEDIA_GC_LOADER,
+       DND_STORAGE_MEDIA_FLIPPY, DND_STORAGE_MEDIA_WKF, DND_STORAGE_MEDIA_FLIPPY_FLASH };
+enum { DND_FLIPPY=7, DND_WKF, DND_FLIPPY_FLASH, DND_DEVICE_COUNT };
+int dnd_storage_mounted_media(int device);
 /* Mount registry: session-local; native memory cards are deliberately excluded.
  * Configurations contain effective settings after a successful mount. -1 means
  * automatic partition selection in a request. All paths are UTF-8. */
@@ -24,7 +29,9 @@ enum { DND_MOUNT_NEVER_MOUNTED=0, DND_MOUNT_MOUNTED=1,
 enum { DND_MOUNT_SUCCESS=0, DND_MOUNT_NO_PREVIOUS_CONFIGURATION=1,
        DND_MOUNT_MEDIA_UNAVAILABLE=2, DND_MOUNT_BUSY=3,
        DND_MOUNT_CONFIGURATION_CONFLICT=4, DND_MOUNT_UNSUPPORTED=5,
-       DND_MOUNT_INVALID_CONFIGURATION=6, DND_MOUNT_IO_ERROR=7 };
+       DND_MOUNT_INVALID_CONFIGURATION=6, DND_MOUNT_IO_ERROR=7, DND_MOUNT_READ_ONLY=8,
+       DND_MOUNT_ACCESS_DENIED=9, DND_MOUNT_NO_SPACE=10, DND_MOUNT_DIRECTORY_NOT_FOUND=11 };
+int dnd_storage_probe_writable(int device,DndString *directory);
 enum { DND_MOUNT_CHANGE_MOUNTED=1, DND_MOUNT_CHANGE_UNMOUNTED=2,
        DND_MOUNT_CHANGE_REMOVED=3, DND_MOUNT_CHANGE_HISTORY_LOST=4 };
 typedef struct {
@@ -105,6 +112,17 @@ void dnd_fs_dir_close(int handle);
 DndString *dnd_fs_getcwd(DndManagedHeap *);
 void dnd_fs_setcwd(DndString *path);
 bool dnd_card_mount(int device, DndString *game, DndString *company);
+/* Owned game-scoped mount generation; positive token or -1001 without a lease.
+ * Capture still returns the lease after removal, so a just-mounted managed
+ * handle can release it. Serial reads separately require the device to be current.
+ * Releasing an older generation is a no-op, never an unmount of its replacement. */
+int dnd_card_session(int device);
+int dnd_card_validate_session(int device,int session);
+int dnd_card_release(int device,int session);
+/* fields: 1 Flash ID, 2 container serial, 3 both. Output must be 20 bytes:
+ * Flash ID[12], serial1 big endian[4], serial2 big endian[4]. No partial result.
+ * Returns 0 or the MemoryCardManager error convention; host serials unsupported. */
+int dnd_card_read_serials(int device,int session,int fields,DndArray *output);
 int dnd_card_blocks_io(int device,DndString *name,int operation,int block,int identity,DndArray *data);
 DndArray *dnd_card_read(DndManagedHeap *, int device, DndString *name);
 void dnd_card_write(int device, DndString *name, DndArray *data);

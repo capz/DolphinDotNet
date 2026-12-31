@@ -56,6 +56,9 @@ void GX_SetTevIndirect(int stage,int indstage,int format,int bias,int matrix,int
 #define GX_CA_ZERO 7
 #define GX_CC_RASC 10
 #define GX_CC_C0 2
+#define GX_TEVREG2 3
+#define GX_CC_C2 6
+#define GX_CC_A2 7
 #define GX_CC_TEXC 8
 #define GX_CC_ZERO 15
 #define GX_CH_ALPHA 3

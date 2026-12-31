@@ -6,6 +6,7 @@ needs no GNU --wrap support. The ordinary GNU wrapper build remains supported.
 """
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -44,11 +45,17 @@ def main(fixtures):
     run(cc, *flags, "-ffunction-sections", "-fdata-sections", "tests/model_skin_residency_test.c",
         "source/model.c", bounded_animation, dead_strip, "-lm", "-o", bounded_skin)
     run(bounded_skin)
-    residency = work / "model-residency"
-    run(cc, *flags, "-ffunction-sections", "-fdata-sections", "tests/model_residency_test.c",
-        "source/model.c", "source/model_animation.c", "source/aram.c",
-        "source/verified_copy.c", dead_strip, "-lm", "-o", residency)
-    run(residency, fixtures)
+    for compaction in (0, 1):
+        residency = work / f"model-residency-{compaction}"
+        residency_model = work / f"residency-model-{compaction}.o"
+        residency_flags = [f"-DDND_MODEL_PACKAGE_COMPACTION={compaction}",
+                           "-ffunction-sections", "-fdata-sections"]
+        run(cc, *flags, *residency_flags, "-Daligned_alloc=dnd_test_model_aligned_alloc",
+            "-Dfree=dnd_test_model_free", "-c", "source/model.c", "-o", residency_model)
+        run(cc, *flags, *residency_flags, "-DDND_TEST_TRACK_MODEL_PEAK",
+            "tests/model_residency_test.c", residency_model, "source/model_animation.c",
+            "source/aram.c", "source/verified_copy.c", dead_strip, "-lm", "-o", residency)
+        run(residency, fixtures)
     inflate = work / "model-inflate"
     run(cc, *flags, "tests/model_inflate_test.c", "source/model_ufbx.c", "-lm", "-o", inflate)
     run(inflate)
@@ -86,33 +93,37 @@ def main(fixtures):
     run(system_recording,system_fixture)
 
     run("dotnet", "build", "tools/DolphinDotNet.Compiler", "-c", "Release", "-p:DndBuildNative=false")
+    # A packaged-only consumer must neither emit source importer calls nor
+    # retain their native parsers after the linker's ordinary dead stripping.
+    run("dotnet", "build", "tests/ModelDnmdSmoke", "-c", "Release", "-p:DndBuildNative=false")
     compiler = ROOT / "tools/DolphinDotNet.Compiler/bin/Release/net8.0/DolphinDotNet.Compiler.dll"
-
-    def build_smoke(project, name, sources, *defines):
-        run("dotnet", "build", f"tests/{project}", "-c", "Release", "-p:DndBuildNative=false")
-        generated = work / f"{name}.c"
-        run("dotnet", compiler, "--aot", f"tests/{project}/bin/Release/net8.0/{project}.dll", generated)
-        # Clang warns about unused inline helpers in generated code. Keep the
-        # exception local so strict warnings still apply to the host and runtime.
-        generated_object = work / f"{name}-generated.o"
-        run(cc, *flags, *defines, "-Wno-unused-function", "-c", generated, "-o", generated_object)
-        binary = work / name
-        run(cc, *flags, *defines, generated_object, "tests/model_host.c", "source/text.c", "source/numeric.c",
-            *sources, "-lm", "-o", binary)
-        return binary
-
-    # Linking without parsers or ARAM catches any accidental dependency on
-    # source import or residency from the prebuilt package APIs.
-    optional = {"source/model_obj.c", "source/model_source.c", "source/model_ufbx.c",
-                "source/model_graphics.c", "source/model_transform.c", "source/aram.c"}
-    package_sources = [source for source in runtime if source not in optional]
-    package = build_smoke("ModelPackageSmoke", "model-package-smoke", package_sources,
-                          "-DDND_SELECTIVE_RUNTIME", "-DDND_FEATURE_MODELS",
-                          "-DDND_FEATURE_MODEL_FILES", "-DDND_FEATURE_STORAGE")
-    run(package, fixtures)
-    run(package, fixtures, "--gc-stress")
-
-    smoke = build_smoke("ModelSmoke", "model-smoke", runtime)
+    dnmd_generated = work / "model-dnmd-smoke.c"
+    run("dotnet", compiler, "--aot", "tests/ModelDnmdSmoke/bin/Release/net8.0/ModelDnmdSmoke.dll", dnmd_generated)
+    source_entry = re.compile(r"\bdnd_model_begin_(?:scene|glb|pso|fzero|format|pso_episode3)\s*\(")
+    assert not source_entry.search(dnmd_generated.read_text()), "DNMD-only AOT retained source import dispatch"
+    dnmd = work / "model-dnmd-smoke"
+    dnmd_object = work / "model-dnmd-smoke-generated.o"
+    run(cc, *flags, "-Wno-unused-function", "-ffunction-sections", "-fdata-sections",
+        "-c", dnmd_generated, "-o", dnmd_object)
+    run(cc, *flags, "-ffunction-sections", "-fdata-sections",
+        dnmd_object, "tests/model_host.c", "source/text.c", "source/numeric.c",
+        *runtime, dead_strip, "-lm", "-o", dnmd)
+    symbols = subprocess.check_output(["nm", str(dnmd)], text=True)
+    assert not re.search(r"\b_?(?:ufbx\w*|cgltf\w*|dnd_model_begin_(?:scene|glb|pso|fzero|format)\w*)\b", symbols), "DNMD-only native image retained source parsers"
+    run(dnmd, fixtures)
+    run(dnmd, fixtures, "--gc-stress")
+    run("dotnet", "build", "tests/ModelSmoke", "-c", "Release", "-p:DndBuildNative=false")
+    generated = work / "model-smoke.c"
+    compiler = ROOT / "tools/DolphinDotNet.Compiler/bin/Release/net8.0/DolphinDotNet.Compiler.dll"
+    run("dotnet", compiler, "--aot", "tests/ModelSmoke/bin/Release/net8.0/ModelSmoke.dll", generated)
+    smoke = work / "model-smoke"
+    # AOT emits shared static inline helpers that this entry point may not use.
+    # Clang diagnoses those even at -O1. Keep the exception confined to generated
+    # code; every runtime and host source still compiles with strict warnings.
+    generated_object = work / "model-smoke-generated.o"
+    run(cc, *flags, "-Wno-unused-function", "-c", generated, "-o", generated_object)
+    run(cc, *flags, generated_object, "tests/model_host.c", "source/text.c", "source/numeric.c",
+        *runtime, "-lm", "-o", smoke)
     run(smoke, fixtures)
     # Smoke mutates cache/stream fixtures; regenerate before the GC-stress run.
     run("dotnet", "run", "--project", "tests/ModelAssetTests", "-c", "Release", "--", fixtures)

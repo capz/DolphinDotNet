@@ -12,9 +12,9 @@ public sealed partial class Texture2D : IDisposable
     public int MipLevels {get{Check();return NativeGraphics.TextureDimension(Token,3);}}
     public int NativeBytes {get{Check();return NativeGraphics.DrawBytes(Token);}}
     private Texture2D(int token){Token=token;Width=NativeGraphics.TextureDimension(token,0);Height=NativeGraphics.TextureDimension(token,1);}
-    internal static Texture2D CreateIplFont(int[] metrics,bool linear)
+    internal static Texture2D CreatePlatformFont(int[] metrics,bool linear)
     {
-        int token=NativeGraphics.IplFontCreate(metrics,linear?1:0);
+        int token=NativeGraphics.PlatformFontCreate(metrics,linear?1:0);
         if(token==0)throw new InvalidOperationException("IPL font unavailable, graphics frame active, or native budget exhausted.");
         return new Texture2D(token);
     }
@@ -41,6 +41,15 @@ public sealed partial class Texture2D : IDisposable
     {
         if(png==null)throw new ArgumentNullException("png");
         int token=NativeGraphics.TexturePng(png,linear?1:0);
+        if(token==0)throw new ArgumentException("Invalid or unsupported PNG, dimensions, decoding budget or active frame.");
+        return new Texture2D(token);
+    }
+    /// <summary>Decode only PNG coverage into tintable GX IA4. RGB is ignored.
+    /// Uses the same input and decoder limits as FromPng.</summary>
+    public static Texture2D FromPngAlpha(byte[] png,bool linear=false)
+    {
+        if(png==null)throw new ArgumentNullException("png");
+        int token=NativeGraphics.TexturePngAlpha(png,linear?1:0);
         if(token==0)throw new ArgumentException("Invalid or unsupported PNG, dimensions, decoding budget or active frame.");
         return new Texture2D(token);
     }
@@ -106,6 +115,12 @@ public sealed partial class Texture2D : IDisposable
     }
     internal void PublishDetached()
         => GraphicsDevice.Check(NativeGraphics.TexturePublishStaged(Token),"Cannot publish staged GX texture inside raw commands.");
+    internal static Texture2D FromFontPackage(byte[] package,bool linear)
+    {
+        int token=NativeGraphics.FontPackage(package,linear?1:0);
+        if(token==0)throw new ArgumentException("Invalid font texture, budget or active frame.");
+        return new Texture2D(token);
+    }
     public static Texture2D FromPackage(byte[] package,bool linear=false)
     {
         if(package==null)throw new ArgumentNullException("package");int token=NativeGraphics.TexturePackage(package,linear?1:0);

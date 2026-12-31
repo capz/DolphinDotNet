@@ -37,6 +37,8 @@ public sealed class Model : IDisposable
     public int MaterialCount { get { Check(); return NativeModel.ModelStat(Token,5); } }
     public int MeshCount { get { Check(); return NativeModel.ModelStat(Token,7); } }
     public bool IsResident {get{Check();return NativeModel.ModelStat(Token,0)==1;}}
+    /// <summary>Bit zero is Original. Bits 1-7 identify approved TNT1 tint slots.</summary>
+    public int TintMask {get{CheckInstanceUse();return NativeModel.ModelStat(Token,9);}}
     public int NativeBytes {get{Check();return NativeModel.ModelStat(Token,1);}}
     public int AramBytes {get{Check();return cold==null?0:cold.Length;}}
     /// <summary>Immutable source length; ARAM snapshots round this up to 32 bytes.</summary>

@@ -6,6 +6,7 @@ internal static class NativeStorage
     internal static int CardManagerOpen(int slot)=>throw new NotSupportedException("AOT intrinsic");
     internal static int CardManagerRefresh(int token)=>throw new NotSupportedException("AOT intrinsic");
     internal static int CardManagerStat(int token,int field)=>throw new NotSupportedException("AOT intrinsic");
+    internal static int CardManagerReadSerials(int token,int fields,byte[] output)=>throw Unsupported();
     internal static int CardManagerEntry(int token,int revision,int index,byte[] metadata)=>throw new NotSupportedException("AOT intrinsic");
     internal static int CardManagerIcon(int token,int revision,int index,int frame,byte[] rgba)=>throw new NotSupportedException("AOT intrinsic");
     internal static int CardManagerDelete(int token,int revision,int index)=>throw new NotSupportedException("AOT intrinsic");
@@ -23,6 +24,7 @@ internal static class NativeStorage
     internal static int Remount(int device)=>throw Unsupported();
     internal static void PollMounts()=>throw Unsupported();
     internal static bool MountHandlerEquals(object first,object second)=>throw Unsupported();
+    internal static int ProbeWritable(int device,string directory)=>throw Unsupported();
     internal static int MountConfigured(int device,int kind,int format,string image,long partition,int filesystem,
         int pages,int sectors,int source,long sourcePartition,int sourceFs,int sourcePages,int sourceSectors)=>throw Unsupported();
     internal static int OpenMounted(int device,long mountId,string relative,int mode,int access,int share)=>throw Unsupported();
@@ -33,6 +35,7 @@ internal static class NativeStorage
     internal static bool Mount(int device)=>throw Unsupported();
     internal static void Unmount(int device)=>throw Unsupported();
     internal static bool IsMounted(int device)=>throw Unsupported();
+    internal static int MountedMedia(int device)=>throw Unsupported();
     internal static string GetPath(int device,string path)=>throw Unsupported();
     internal static string FullPath(string path)=>throw Unsupported();
     internal static bool Exists(string path,bool directory)=>throw Unsupported();
@@ -68,6 +71,10 @@ internal static class NativeStorage
     internal static string GetCurrentDirectory()=>throw Unsupported();
     internal static void SetCurrentDirectory(string path)=>throw Unsupported();
     internal static bool CardMount(int device,string gameCode,string companyCode)=>throw Unsupported();
+    internal static int CardSession(int device)=>throw Unsupported();
+    internal static int CardValidateSession(int device,int session)=>throw Unsupported();
+    internal static int CardRelease(int device,int session)=>throw Unsupported();
+    internal static int CardReadSerials(int device,int session,int fields,byte[] output)=>throw Unsupported();
     internal static byte[] CardRead(int device,string name)=>throw Unsupported();
     internal static int CardBlocksIo(int device,string name,int operation,int block,int identity,byte[] data)=>throw Unsupported();
     internal static void CardWrite(int device,string name,byte[] data)=>throw Unsupported();

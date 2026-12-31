@@ -63,3 +63,15 @@ Delegate function pointers now have explicit typed IR. The AOT backend emits ABI
 `tools/DolphinDotNet.ApiCompat` compares the public metadata surface of a reference-contract assembly with an implementation assembly and reports exact missing type/member signatures plus coverage. It is intended to turn the selected .NET Standard reference contract into a measurable compatibility checklist as the managed core library grows.
 
 The legacy stack-oriented backend is no longer part of production CI. `--aot` uses typed Value IR; the old backend remains only as a diagnostic/regression aid while it is useful.
+
+### Heap accounting for native consumers
+
+Use `dnd_managed_heap_stats` at a serialized execution boundary to measure
+occupied spans, interior holes and the unused tail without allocating or
+forcing GC. Occupied bytes include block headers/alignment and any unreachable
+objects that have not been swept. Live spans, hole spans and tail bytes add up
+to heap capacity. The private allocator block header and its links are not an
+extension ABI: physical order follows contiguous spans, while the link can be
+borrowed by the non-recursive mark worklist. Applications carrying a source
+fork of the allocator should derive physical successors from span sizes and
+maintain their own allocation policy (such as a reserved save-buffer range).

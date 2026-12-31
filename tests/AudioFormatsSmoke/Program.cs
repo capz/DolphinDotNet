@@ -11,7 +11,23 @@ class Program
     static async Task<int> Main()
     {
         if(!Storage.Mount(StorageDevice.SdSerialPort2))return 1;
+        if(!Dolphin.Memory.Aram.Initialize())return 20;
         Audio.Initialize();
+        using(var pcm=Dolphin.Memory.Aram.Allocate(4096))
+        {
+            await pcm.WriteAsync(new byte[4096],0,0,4096);
+            if(!AramMusic.TryPlay(pcm,AramMusicFormat.Stereo16,1024,32000))return 21;
+            AramMusic.Stop();
+            if(!AramMusic.TryPlayLoopAt(pcm,2048,AramMusicFormat.Stereo16,512,32000,7,512))return 24;
+            using(var clip=AramSound.TryCreatePcm8(new byte[512],16000)){
+                if(clip==null||clip.NativeBytes!=0||clip.LengthBytes!=512)return 25;
+                using(var effect=clip.Play()){}
+            }
+            AramMusic.Stop();
+            if(!AramMusic.TryPlayLoop(pcm,AramMusicFormat.Stereo16,1024,32000,137,961))return 23;
+        }
+        if(AramMusic.Underruns!=0)return 22;
+        AramMusic.Stop();
         var hps=Sound.LoadAsync("sd:/audio/tone.hps");
         var waves=Sound.LoadAsync("sd:/audio/wave-1.aaf",AudioFormat.JAudioWaveBank,"sd:/audio/wave-1.aw");
         var re4=Sound.LoadAsync("sd:/audio/tone.sbh",AudioFormat.ResidentEvil4Stream,"sd:/audio/tone.sbb");
@@ -81,6 +97,26 @@ class Program
         }
         using(var wav=Sound.Load("sd:/audio/tone.wav",AudioFormat.Wav))
         {if(wav.SampleCount!=32)return 29;}
+        using(var bank=await SoundBank.LoadAsync("sd:/audio/tone.dndsound"))
+        using(var player=bank.CreateArrangement("ride"))
+        using(var loop=bank.Play("bell",true))
+        {
+            player.SetNumber("passes",3);
+            player.SetBool("rain",false);
+            player.SetNumber("zone",1);
+            if(player.GetNumber("passes")!=3||player.GetBool("rain"))return 30;
+            player.SetLoopInfinite("verse");
+            player.Play();
+            if(!player.IsPlaying||!loop.IsPlaying||player.CurrentSample.Length==0)return 31;
+            if(!player.GetLoopState("verse").Active||!player.RequestLoopExit("verse"))return 32;
+            player.Stop();
+            player.ResetVariables();
+            player.ClearLoopOverride("verse");
+            player.SetLoopCount("verse",2);
+            player.Play();
+            player.Volume=.5f;
+            player.Pitch=1.1f;
+        }
         return 0;
     }
 }

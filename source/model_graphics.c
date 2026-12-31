@@ -29,6 +29,21 @@ static bool model_batch_light_ready,model_batch_vertex_ready;
 #if defined(DND_GAMECUBE_STORAGE) || defined(DND_MODEL_GX_TEST)
 static const DndModel *batch_model;
 static const DndMaterial *batch_material;
+static unsigned batch_tint;
+
+/* Standard DNMD programs use at most three stages and never write register 2.
+ * Lerp after texture and emission, passing through the existing alpha. */
+static void model_tint_stage(u8 stage,unsigned rgba) {
+    GX_SetNumTevStages(stage+1);
+    GX_SetTevDirect(stage);
+    GX_SetTevSwapMode(stage,GX_TEV_SWAP0,GX_TEV_SWAP0);
+    GX_SetTevOrder(stage,GX_TEXCOORDNULL,GX_TEXMAP_NULL,GX_COLORNULL);
+    GX_SetTevColor(GX_TEVREG2,(GXColor){rgba>>24,(rgba>>16)&255,(rgba>>8)&255,rgba&255});
+    GX_SetTevColorIn(stage,GX_CC_CPREV,GX_CC_C2,GX_CC_A2,GX_CC_ZERO);
+    GX_SetTevColorOp(stage,GX_TEV_ADD,GX_TB_ZERO,GX_CS_SCALE_1,GX_TRUE,GX_TEVPREV);
+    GX_SetTevAlphaIn(stage,GX_CA_ZERO,GX_CA_ZERO,GX_CA_ZERO,GX_CA_APREV);
+    GX_SetTevAlphaOp(stage,GX_TEV_ADD,GX_TB_ZERO,GX_CS_SCALE_1,GX_TRUE,GX_TEVPREV);
+}
 static const DndMesh *batch_mesh;
 static const float *batch_skin;
 #endif
@@ -253,7 +268,7 @@ static int draw_model_selected(DndInstance *in,const float world[16],const DndDr
     dnd_performance_add_triangles(mesh->indices / 3);
     unsigned bindings=0;
 #if defined(DND_GAMECUBE_STORAGE) || defined(DND_MODEL_GX_TEST)
-    bool reuse=!authored&&model_batch_active&&anim==NULL&&batch_model==model&&batch_material==mat;
+    bool reuse=!authored&&model_batch_active&&anim==NULL&&batch_model==model&&batch_material==mat&&batch_tint==in->tint_rgba;
     if(!reuse){dnd_draw_backend_restore();dnd_performance_material();}
     Mtx matrix;
     for (int r = 0; r < 3; r++)
@@ -292,7 +307,7 @@ static int draw_model_selected(DndInstance *in,const float world[16],const DndDr
       DndTexture *tx = &model->texture[mat->texture];
       GXTexObj tex;
       GX_InitTexObj(&tex, tx->data, (u16)tx->width, (u16)tx->height,
-                    GX_TF_RGBA8, (u8)tx->wrap_s, (u8)tx->wrap_t,
+                    (u8)tx->format, (u8)tx->wrap_s, (u8)tx->wrap_t,
                     tx->levels > 1);
       GX_InitTexObjLOD(
           &tex,
@@ -320,7 +335,7 @@ static int draw_model_selected(DndInstance *in,const float world[16],const DndDr
       selected=&imported;
 #if defined(DND_GAMECUBE_STORAGE) || defined(DND_MODEL_GX_TEST)
       if(!reuse){DndTexture *tx=&model->texture[mat->secondary];GXTexObj tex;
-      GX_InitTexObj(&tex,tx->data,(u16)tx->width,(u16)tx->height,GX_TF_RGBA8,(u8)tx->wrap_s,(u8)tx->wrap_t,tx->levels>1);
+      GX_InitTexObj(&tex,tx->data,(u16)tx->width,(u16)tx->height,(u8)tx->format,(u8)tx->wrap_s,(u8)tx->wrap_t,tx->levels>1);
       GX_InitTexObjLOD(&tex,tx->levels>1?(tx->linear?GX_LIN_MIP_LIN:GX_NEAR_MIP_NEAR):(tx->linear?GX_LINEAR:GX_NEAR),tx->linear?GX_LINEAR:GX_NEAR,0,(f32)(tx->levels-1),0,GX_FALSE,GX_FALSE,GX_ANISO_1);
       dnd_draw_backend_imported_sampler(&tex,1,tx->levels,tx->linear,tx->wrap_s,tx->wrap_t);
       GX_LoadTexObj(&tex,GX_TEXMAP1);
@@ -331,6 +346,9 @@ static int draw_model_selected(DndInstance *in,const float world[16],const DndDr
     }
 #if defined(DND_GAMECUBE_STORAGE) || defined(DND_MODEL_GX_TEST)
     if(!reuse)dnd_draw_backend_tev(selected, mat->texture >= 0);
+    if(!reuse && in->tint_rgba && !effect && !authored)
+      model_tint_stage(selected?selected->count:1,in->tint_rgba);
+    batch_tint=in->tint_rgba;
     batch_model=authored?NULL:model;batch_material=!authored&&anim==NULL?mat:NULL;
 #else
     dnd_draw_backend_tev(selected, mat->texture >= 0);
@@ -469,18 +487,18 @@ static void submission_sift(ModelSubmission *alpha_submissions,unsigned count,un
     if(!submission_later(alpha_submissions[child],alpha_submissions[root]))return;
     ModelSubmission temp=alpha_submissions[root];alpha_submissions[root]=alpha_submissions[child];alpha_submissions[child]=temp;root=child;}
 }
-static bool opaque_later(ModelSubmission a,ModelSubmission b,const int *ids){
-  const DndModel *ma=dnd_instance_find(ids[a.object])->model,*mb=dnd_instance_find(ids[b.object])->model;
+static bool opaque_later(ModelSubmission a,ModelSubmission b,DndInstance *const *instances){
+  const DndModel *ma=instances[a.object]->model,*mb=instances[b.object]->model;
   if(ma!=mb)return (uintptr_t)ma>(uintptr_t)mb;
   int am=ma->mesh[a.mesh].material,bm=mb->mesh[b.mesh].material;
   if(am!=bm)return am>bm;
   if(a.mesh!=b.mesh)return a.mesh>b.mesh;
   return a.sequence>b.sequence;
 }
-static void opaque_sift(ModelSubmission *opaque_submissions,unsigned count,unsigned root,const int *ids){
+static void opaque_sift(ModelSubmission *opaque_submissions,unsigned count,unsigned root,DndInstance *const *instances){
   for(;;){unsigned child=root*2+1;if(child>=count)return;
-    if(child+1<count&&opaque_later(opaque_submissions[child+1],opaque_submissions[child],ids))child++;
-    if(!opaque_later(opaque_submissions[child],opaque_submissions[root],ids))return;
+    if(child+1<count&&opaque_later(opaque_submissions[child+1],opaque_submissions[child],instances))child++;
+    if(!opaque_later(opaque_submissions[child],opaque_submissions[root],instances))return;
     ModelSubmission temp=opaque_submissions[root];opaque_submissions[root]=opaque_submissions[child];opaque_submissions[child]=temp;root=child;}
 }
 int dnd_model_draw_models(DndArray *tokens,DndArray *matrices,int count){
@@ -489,10 +507,14 @@ int dnd_model_draw_models(DndArray *tokens,DndArray *matrices,int count){
      tokens->element_size!=4||tokens->elements_are_references||tokens->length<(unsigned)count||
      matrices->element_size!=4||matrices->elements_are_references||matrices->length<(unsigned)count*16)return -1;
   int *ids=(int*)tokens->data;float *worlds=(float*)matrices->data;unsigned alpha_count=0,opaque_count=0,total=0;
+  /* The synchronous batch owns its executor until it returns, so resolved
+   * instances remain alive through sorting and both emission passes. */
+  DndInstance *instances[DND_INSTANCE_SLOTS]={0};
   // All validation precedes sorting, accounting or any GX submissions.
   for(int i=0;i<count;i++){
     if(!ids[i])continue;
     DndInstance *in=dnd_instance_find(ids[i]);if(!in||!in->model->ready)return -1;
+    instances[i]=in;
     float *world=worlds+i*16;for(int k=0;k<16;k++)if(!isfinite(world[k]))return -1;
     DndModel *model=in->model;if(model->meshes>MODEL_SUBMISSION_LIMIT-total)return -1;total+=model->meshes;
     for(unsigned j=0;j<model->meshes;j++){
@@ -513,18 +535,18 @@ int dnd_model_draw_models(DndArray *tokens,DndArray *matrices,int count){
   for(unsigned i=alpha_count/2;i>0;i--)submission_sift(alpha_submissions,alpha_count,i-1);
   for(unsigned end=alpha_count;end>1;end--){ModelSubmission t=alpha_submissions[0];alpha_submissions[0]=alpha_submissions[end-1];alpha_submissions[end-1]=t;submission_sift(alpha_submissions,end-1,0);}
   if(model_state_cache_enabled){
-    for(unsigned i=opaque_count/2;i>0;i--)opaque_sift(opaque_submissions,opaque_count,i-1,ids);
-    for(unsigned end=opaque_count;end>1;end--){ModelSubmission t=opaque_submissions[0];opaque_submissions[0]=opaque_submissions[end-1];opaque_submissions[end-1]=t;opaque_sift(opaque_submissions,end-1,0,ids);}
+    for(unsigned i=opaque_count/2;i>0;i--)opaque_sift(opaque_submissions,opaque_count,i-1,instances);
+    for(unsigned end=opaque_count;end>1;end--){ModelSubmission t=opaque_submissions[0];opaque_submissions[0]=opaque_submissions[end-1];opaque_submissions[end-1]=t;opaque_sift(opaque_submissions,end-1,0,instances);}
     model_batch_active=true;model_batch_light_ready=model_batch_vertex_ready=false;
 #if defined(DND_GAMECUBE_STORAGE) || defined(DND_MODEL_GX_TEST)
     batch_model=NULL;batch_material=NULL;
 #endif
-    for(unsigned i=0;i<opaque_count;i++){ModelSubmission s=opaque_submissions[i];if(draw_model_selected(dnd_instance_find(ids[s.object]),worlds+s.object*16,NULL,0,(int)s.mesh)<0){model_batch_active=false;return -1;}}
+    for(unsigned i=0;i<opaque_count;i++){ModelSubmission s=opaque_submissions[i];if(draw_model_selected(instances[s.object],worlds+s.object*16,NULL,0,(int)s.mesh)<0){model_batch_active=false;return -1;}}
     model_batch_active=false;
-  }else for(int i=0;i<count;i++)if(ids[i]&&draw_model_selected(dnd_instance_find(ids[i]),worlds+i*16,NULL,1,-1)<0)return -1;
+  }else for(int i=0;i<count;i++)if(instances[i]&&draw_model_selected(instances[i],worlds+i*16,NULL,1,-1)<0)return -1;
   for(unsigned i=0;i<alpha_count;i++){
     ModelSubmission s=alpha_submissions[i];
-    if(draw_model_selected(dnd_instance_find(ids[s.object]),worlds+s.object*16,NULL,0,(int)s.mesh)<0)return -1;
+    if(draw_model_selected(instances[s.object],worlds+s.object*16,NULL,0,(int)s.mesh)<0)return -1;
   }
   return 0;
 }

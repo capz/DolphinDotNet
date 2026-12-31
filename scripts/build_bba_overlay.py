@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+from patch_bba_driver import patch_driver
 
 REVISION='094b250f1e978d37789f18ffc2d3c9c2325062f8'
 
@@ -28,6 +29,7 @@ def prepare(source,destination,window):
     # Increasing the window does not enlarge the global receive pool or heap.
     for setting,value in [('PBUF_POOL_SIZE',128),('PBUF_POOL_BUFSIZE',1600),('MEMP_NUM_TCP_SEG',128)]:
         if not re.search(r'^#define\s+'+setting+r'\s+'+str(value)+r'\b',text,re.M):raise ValueError('Review changed BBA memory pool')
+    patch_driver(destination)
     return destination
 
 def build(source,output,window,devkitpro,devkitppc):
@@ -38,7 +40,9 @@ def build(source,output,window,devkitpro,devkitppc):
     output.mkdir(parents=True,exist_ok=True)
     identity={'revision':REVISION,'window_bytes':window,'pool_buffers':128,'pool_buffer_bytes':1600,
               'toolchain':subprocess.check_output([str(devkitppc/'bin/powerpc-eabi-gcc'),'--version'],text=True).splitlines()[0],
-              'script_sha256':hashlib.sha256(Path(__file__).read_bytes()).hexdigest()}
+              'inputs_sha256':hashlib.sha256(b''.join(path.read_bytes() for path in
+                  (Path(__file__),Path(__file__).with_name('patch_bba_driver.py'),
+                   Path(__file__).with_name('native_bba_rx.inc')))).hexdigest()}
     stamp=output/'build.json'
     if stamp.exists() and json.loads(stamp.read_text())==identity and (output/'libbba.a').exists():return
     with tempfile.TemporaryDirectory(prefix='bba-',dir=output.parent) as temporary:

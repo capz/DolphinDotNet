@@ -109,7 +109,7 @@ The available feature names are grouped below. Dependencies are added automatica
 | Group | Feature names |
 |---|---|
 | Platform | `core`, `diagnostics`, `graphics`, `input`, `raw-gx`, `hardware`, `timing`, `firmware`, `aram` |
-| Audio | `audio`, `audio-codecs`, `audio-files`, `ipl-audio` |
+| Audio | `audio`, `audio-codecs`, `audio-files`, `platform-audio`, `aram-audio` |
 | Models | `transform`, `models`, `model-files`, `model-draw`, `model-residency`, `model-import` |
 | Devices and executables | `card`, `card-manager`, `storage`, `dol`, `dol-files`, `launch` |
 | Network and utilities | `network`, `tls`, `entropy`, `asset-reports` |

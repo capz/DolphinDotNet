@@ -326,6 +326,7 @@ static bool validate(DndModel *m, unsigned char *package, bool restoring) {
       if (mat->color[j] < 0 || mat->color[j] > 1)
         return false;
   }
+  unsigned texture_payload_bytes = 0;
   for (unsigned i = 0; i < m->textures; i++) {
     DndTexture *t = &m->texture[i];
     t->width = number(&r[3]);
@@ -333,26 +334,35 @@ static bool validate(DndModel *m, unsigned char *package, bool restoring) {
     t->levels = number(&r[3]);
     t->wrap_s = (int)number(&r[3]);
     t->wrap_t = (int)number(&r[3]);
-    t->linear = (int)number(&r[3]);
+    /* DNMD sampler word: legacy 0/1 = RGBA8, 0x0e00/01 = GX CMPR. */
+    unsigned sampler = number(&r[3]);
+    if ((sampler & ~1u) != 0 && (sampler & ~1u) != 0x0e00u)
+      return false;
+    t->linear = sampler & 1u;
+    t->format = sampler > 1 ? 14 : 6;
     t->size = number(&r[3]);
     if (t->width < 4 || t->height < 4 || t->width > 1024 || t->height > 1024 ||
         (((t->width & (t->width - 1)) || (t->height & (t->height - 1)))&&
          !(m->authored_count&&t->levels==1&&!(t->width&3)&&!(t->height&3))) ||
         t->levels < 1 || t->levels > 9 || t->wrap_s < 0 || t->wrap_s > 2 ||
-        t->wrap_t < 0 || t->wrap_t > 2 || t->linear < 0 || t->linear > 1)
+        t->wrap_t < 0 || t->wrap_t > 2)
       return false;
     unsigned size = 0;
     for (unsigned j = 0; j < t->levels; j++) {
       unsigned w = t->width >> j, h = t->height >> j;
       if (w < 4 || h < 4)
         return false;
-      size += w * h * 4;
+      size += t->format == 14 ? ((w + 7) / 8) * ((h + 7) / 8) * 32
+                              : w * h * 4;
     }
     if (size != t->size)
       return false;
     const unsigned char *data = take(&r[3], size);
     if (!r[3].ok)
       return false;
+    t->package_offset = (unsigned)(data - package);
+    t->compact_offset = t->package_offset - texture_payload_bytes;
+    texture_payload_bytes += size;
     if (!texture_acquire(m, t, data))
       return false;
   }
@@ -474,6 +484,111 @@ static bool validate(DndModel *m, unsigned char *package, bool restoring) {
 #endif
   return true;
 }
+/* Texture pixels have independent, shared ownership. Keep the remaining DNMD
+ * bytes compact while exposing the exact original snapshot to save/ARAM code.
+ * Offsets below always describe the immutable, unmodified source package. */
+static unsigned model_compact_length(const DndModel *m) {
+  if (!m->textures) return m->length;
+  const DndTexture *t=&m->texture[m->textures-1];
+  return m->length-(t->package_offset+t->size-t->compact_offset);
+}
+static unsigned model_compact_offset(const DndModel *m,unsigned offset) {
+  unsigned lo=0,hi=m->textures;
+  while(lo<hi) {
+    unsigned mid=lo+(hi-lo)/2;
+    const DndTexture *t=&m->texture[mid];
+    if(t->package_offset+t->size<=offset)lo=mid+1;else hi=mid;
+  }
+  if(!lo)return offset;
+  const DndTexture *t=&m->texture[lo-1];
+  return offset-(t->package_offset+t->size-t->compact_offset);
+}
+static unsigned model_original_offset(const DndModel *m,unsigned offset) {
+  unsigned lo=0,hi=m->textures;
+  while(lo<hi) {
+    unsigned mid=lo+(hi-lo)/2;
+    if(m->texture[mid].compact_offset<=offset)lo=mid+1;else hi=mid;
+  }
+  if(!lo)return offset;
+  const DndTexture *t=&m->texture[lo-1];
+  return offset+t->package_offset+t->size-t->compact_offset;
+}
+static void model_snapshot_read(const DndModel *m,unsigned offset,void *output,
+                                 unsigned count) {
+  unsigned char *destination=output;
+  if(!m->package_compact) {
+    memcpy(destination,m->package+offset,count);return;
+  }
+  unsigned lo=0,hi=m->textures;
+  while(lo<hi) {
+    unsigned mid=lo+(hi-lo)/2;
+    if(m->texture[mid].package_offset+m->texture[mid].size<=offset)lo=mid+1;
+    else hi=mid;
+  }
+  unsigned removed=lo?m->texture[lo-1].package_offset+m->texture[lo-1].size-
+                           m->texture[lo-1].compact_offset:0;
+  for(unsigned i=lo;count&&i<m->textures;i++) {
+    const DndTexture *t=&m->texture[i];
+    if(offset<t->package_offset) {
+      unsigned bytes=t->package_offset-offset;if(bytes>count)bytes=count;
+      memcpy(destination,m->package+offset-removed,bytes);
+      destination+=bytes;offset+=bytes;count-=bytes;
+    }
+    if(count&&offset<t->package_offset+t->size) {
+      unsigned bytes=t->package_offset+t->size-offset;if(bytes>count)bytes=count;
+      memcpy(destination,(const unsigned char *)t->data+offset-t->package_offset,bytes);
+      destination+=bytes;offset+=bytes;count-=bytes;
+    }
+    removed+=t->size;
+  }
+  if(count)memcpy(destination,m->package+offset-removed,count);
+}
+static unsigned char *model_compact_allocate(DndModel *m) {
+#if defined(DND_MODEL_PACKAGE_COMPACTION) && DND_MODEL_PACKAGE_COMPACTION
+  unsigned length=model_compact_length(m);
+  /* Admission counts both copies against the model's native budget. That
+   * budget cannot see caller-owned buffers or other live resources, so only
+   * opt-in builds may create the second package. Tiny textures never repay it. */
+  return m->length-length>=4096?dnd_model_alloc_uninitialized(length,&m->bytes,m->budget):NULL;
+#else
+  (void)m;
+  return NULL;
+#endif
+}
+static const unsigned char *model_compact_pointer(const DndModel *m,
+                  const unsigned char *pointer,const unsigned char *source,
+                  unsigned char *destination) {
+  return destination+model_compact_offset(m,(unsigned)(pointer-source));
+}
+static void model_compact_commit(DndModel *m,unsigned char **source,
+                                  unsigned char *destination) {
+  dnd_model_free(*source,&m->bytes);*source=destination;m->package_compact=true;
+}
+static void model_compact_package(DndModel *m,unsigned char **source) {
+  unsigned char *destination=model_compact_allocate(m);
+  if(!destination)return;
+  unsigned offset=0,removed=0;
+  for(unsigned i=0;i<m->textures;i++) {
+    DndTexture *t=&m->texture[i];
+    unsigned bytes=t->package_offset-offset;
+    memcpy(destination+offset-removed,*source+offset,bytes);
+    offset=t->package_offset+t->size;removed+=t->size;
+  }
+  memcpy(destination+offset-removed,*source+offset,m->length-offset);
+  for(unsigned i=0;i<m->meshes;i++) {
+    DndMesh *mesh=&m->mesh[i];
+    mesh->data=model_compact_pointer(m,mesh->data,*source,destination);
+    mesh->index=model_compact_pointer(m,mesh->index,*source,destination);
+  }
+  for(unsigned i=0;i<m->skins;i++)
+    m->skin[i].data=model_compact_pointer(m,m->skin[i].data,*source,destination);
+  for(unsigned i=0;i<m->clips;i++)
+    m->clip[i].tracks=model_compact_pointer(m,m->clip[i].tracks,*source,destination);
+#ifdef DND_GAMECUBE_STORAGE
+  DCFlushRange(destination,model_compact_length(m));
+#endif
+  model_compact_commit(m,source,destination);
+}
 /* Create a resident model from caller-owned memory (validated, copied first).
  * Also used by the direct console OBJ importer. */
 int dnd_model_begin_authored_data(const unsigned char *data,unsigned length,int budget,
@@ -507,6 +622,7 @@ int dnd_model_begin_authored_data(const unsigned char *data,unsigned length,int 
     return 0;
   }
   m->hash = dnd_model_hash(m->package, m->length);
+  model_compact_package(m,&m->package);
   m->ready = true;
   return m->token;
 }
@@ -577,10 +693,48 @@ int dnd_model_step(int token) {
   if (!validate(m, m->package, false))
     return -1;
   m->hash = dnd_model_hash(m->package, m->length);
+  model_compact_package(m,&m->package);
   m->ready = true;
   return 1;
 }
 #endif
+/* TNT1 is the last 128 bytes after section six, optionally preceded by
+ * a 96-byte ATEY record. Locate it in the resident package, including after
+ * compaction. Missing or invalid optional data always means Original only. */
+static const unsigned char *model_tints(const DndModel *m) {
+  if (!m->ready || !m->package || m->length < 288 || m->authored) return NULL;
+  const unsigned char *p=m->package;
+  unsigned off=dnd_model_u32(p+100), size=dnd_model_u32(p+104);
+  if(off>m->length || size>m->length-off) return NULL;
+  unsigned end=(off+size+31u)&~31u;
+  if(end>m->length || (m->length-end!=128 && m->length-end!=224))return NULL;
+  unsigned start=m->length-128;
+  p+=m->package_compact?model_compact_offset(m,start):start;
+  if(dnd_model_u32(p)!=0x544e5431u || dnd_model_hash(p,124)!=dnd_model_u32(p+124))return NULL;
+  for(unsigned i=4;i<116;i+=16){
+    unsigned color=dnd_model_u32(p+i);
+    bool pad=false;
+    if((color && (!(color&255) || !p[i+4])))return NULL;
+    for(unsigned j=i+4;j<i+16;j++){
+      if(!p[j])pad=true;
+      else if(!color || pad || p[j]<32 || p[j]>126)return NULL;
+    }
+  }
+  for(unsigned i=116;i<124;i++)if(p[i])return NULL;
+  return p;
+}
+
+int dnd_model_tint(int token,int slot) {
+  DndInstance *in=dnd_instance_find(token);
+  if(!in || !in->model->ready || dnd_device_active() || dnd_model_frame_active ||
+     slot<0 || slot>7)return -1;
+  if(!slot){in->tint_rgba=0;return 0;}
+  const unsigned char *p=model_tints(in->model);
+  if(!p || !p[7+16*(slot-1)])return -1;
+  in->tint_rgba=dnd_model_u32(p+4+16*(slot-1));
+  return 0;
+}
+
 int dnd_model_stat(int token, int kind) {
   DndModel *m = dnd_model_find(token, false);
   if (!m)
@@ -604,6 +758,12 @@ int dnd_model_stat(int token, int kind) {
     return (int)m->meshes;
   case 8:
     return !m->residency_disabled && m->length>=160;
+  case 9: {
+    const unsigned char *p=model_tints(m);
+    int mask=1;
+    if(p)for(int i=1;i<=7;i++)if(p[7+16*(i-1)])mask|=1<<i;
+    return mask;
+  }
   default:
     return -1;
   }
@@ -634,8 +794,8 @@ int dnd_model_copy(int token, int offset, DndArray *array, int count,
   unsigned char *p = write ? m->staged : m->package;
   if (!p || (!write && !m->ready))
     return -1;
-  memcpy(write ? p + offset : array->data, write ? array->data : p + offset,
-         (unsigned)count);
+  if(write)memcpy(p+offset,array->data,(unsigned)count);
+  else model_snapshot_read(m,(unsigned)offset,array->data,(unsigned)count);
   return 0;
 }
 int dnd_model_unload(int token) {
@@ -648,6 +808,7 @@ int dnd_model_unload(int token) {
   drop_textures(m);
   dnd_model_free(m->package, &m->bytes);
   m->package = NULL;
+  m->package_compact = false;
   m->ready = false;
   return 0;
 }
@@ -672,6 +833,7 @@ int dnd_model_restore_end(int token, int commit) {
       drop_textures(m);
       result = -1;
     } else {
+      model_compact_package(m,&m->staged);
       m->package = m->staged;
       m->staged = NULL;
       m->ready = true;

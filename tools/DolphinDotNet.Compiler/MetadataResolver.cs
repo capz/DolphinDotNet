@@ -8,7 +8,28 @@ internal static class MetadataResolver
  {
   if(h.Kind==HandleKind.MethodSpecification){var sh=(MethodSpecificationHandle)h;var spec=md.GetMethodSpecification(sh);var definition=ResolveMethod(md,model,spec.Method,context);return Specialize(md,model,definition,definition.TypeArguments??Array.Empty<GenericRepresentation>(),GenericSharing.ReadMethodArguments(md,sh,model,context));}
   if(h.Kind==HandleKind.MethodDefinition){var d=md.GetMethodDefinition((MethodDefinitionHandle)h);var type=MetadataLoader.ResolveTypeName(md,d.GetDeclaringType())!;var definition=Find(model,type,md.GetString(d.Name),Convert.ToHexString(md.GetBlobBytes(d.Signature)));return context?.TypeArguments is { Count:>0 } args&&model.Types[context.Key.TypeName].GenericDefinition==type?Specialize(md,model,definition,args,Array.Empty<GenericRepresentation>()):definition;}
-  if(h.Kind==HandleKind.MemberReference){var member=md.GetMemberReference((MemberReferenceHandle)h);var definition=Find(model,MetadataLoader.ResolveMemberParentTypeName(md,member.Parent)??throw new NotSupportedException("Method parent."),md.GetString(member.Name),Convert.ToHexString(md.GetBlobBytes(member.Signature)),member.DecodeMethodSignature(new SignatureAbi(model),new SignatureAbi.Context(Array.Empty<GenericRepresentation>(),Array.Empty<GenericRepresentation>())));return member.Parent.Kind==HandleKind.TypeSpecification?Specialize(md,model,definition,GenericSharing.ReadTypeArguments(md,(TypeSpecificationHandle)member.Parent,model,context),Array.Empty<GenericRepresentation>()):definition;}
+  if(h.Kind==HandleKind.MemberReference){
+   var member=md.GetMemberReference((MemberReferenceHandle)h);
+   var signature=member.DecodeMethodSignature(new SignatureAbi(model),new SignatureAbi.Context(Array.Empty<GenericRepresentation>(),Array.Empty<GenericRepresentation>()));
+   // The framework's public Dispose methods are final forwarding methods.
+   // Roslyn uses `call` for ?.Dispose after its null check, so mapping that
+   // instruction to our overridable, empty base Dispose would skip cleanup.
+   // Inspect the unmapped framework token: genuine Dolphin base.Dispose calls
+   // must retain their direct-base semantics. A static adapter also preserves
+   // forwarding for callvirt and closed-instance disposal delegates.
+   if(md.GetString(member.Name)=="Dispose"&&signature.Header.IsInstance&&signature.ParameterTypes.Length==0&&
+      signature.ReturnType.Kind is null&&member.Parent.Kind==HandleKind.TypeReference)
+   {
+    var parent=md.GetTypeReference((TypeReferenceHandle)member.Parent);
+    var adapter=md.GetString(parent.Namespace)=="System.IO"?md.GetString(parent.Name) switch
+    {
+     "Stream"=>"DisposeStream", "TextReader"=>"DisposeReader", "TextWriter"=>"DisposeWriter", _=>null
+    }:null;
+    if(adapter is not null)return model.Methods.Values.Single(m=>m.Key.TypeName=="Dolphin.IO.FrameworkDisposal"&&m.Key.Name==adapter);
+   }
+   var definition=Find(model,MetadataLoader.ResolveMemberParentTypeName(md,member.Parent)??throw new NotSupportedException("Method parent."),md.GetString(member.Name),Convert.ToHexString(md.GetBlobBytes(member.Signature)),signature);
+   return member.Parent.Kind==HandleKind.TypeSpecification?Specialize(md,model,definition,GenericSharing.ReadTypeArguments(md,(TypeSpecificationHandle)member.Parent,model,context),Array.Empty<GenericRepresentation>()):definition;
+  }
   throw new NotSupportedException($"Method token {h.Kind}.");
  }
  internal static MethodModel Specialize(MetadataReader md,CompilationModel model,MethodModel definition,IReadOnlyList<GenericRepresentation> typeArgs,IReadOnlyList<GenericRepresentation> methodArgs){if(definition.Handle.IsNil&&definition.DeclaringTypeIsDelegate){

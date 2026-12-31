@@ -14,6 +14,9 @@ public class Mesh : IDisposable
     /// The mesh retains neither array; unused capacity is not allocated or drawn.</summary>
     public static Mesh Create(VertexPositionNormalColorTexture[] vertices,int vertexCount,ushort[]? indices,int indexCount)
         => new Mesh(NativeGraphics.MeshCreateNormalRange(vertices,vertexCount,indices,indexCount,2,0));
+    /// <summary>Copy only the used prefix into independent native geometry.</summary>
+    public static Mesh Create(VertexPositionColorTexture[] vertices,int vertexCount,ushort[]? indices,int indexCount)
+        => new Mesh(NativeGraphics.MeshCreateTextureRange(vertices,vertexCount,indices,indexCount,1,0));
     internal void Check(){if(disposed)throw new ObjectDisposedException("Mesh");}
     public void Dispose(){if(disposed)return;GraphicsDevice.Check(NativeGraphics.DrawRelease(Token),"Cannot dispose mesh during a raw stream.");disposed=true;}
 }

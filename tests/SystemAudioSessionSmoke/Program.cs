@@ -64,7 +64,7 @@ internal static class Program
                 session.Stop();session.PlayStartup();await Time.DelayAsync(6500);
                 if(session.IsStartupPlaying)return Failure(15);
             }
-#if IPL_AUDIO_STRESS
+#if PLATFORM_AUDIO_STRESS
             if(session.ProfileId=="ipl-menu-early-v1")
             using(var ordinaryStress=Sound.FromPcm8(StressPcm(),8000))
             using(var ordinaryVoice=ordinaryStress.Play(true))

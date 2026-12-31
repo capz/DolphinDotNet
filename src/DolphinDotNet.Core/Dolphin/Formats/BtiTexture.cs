@@ -4,6 +4,33 @@ using static Dolphin.Formats.GameCubeBinary;
 
 namespace Dolphin.Formats;
 
+/// <summary>BTI dimensions, format and sampler metadata without decoded pixels.</summary>
+public readonly struct BtiTextureInfo
+{
+    public int Width { get; }
+    public int Height { get; }
+    public int ImageFormat { get; }
+    public int PaletteFormat { get; }
+    public int MipCount { get; }
+    public byte WrapS { get; }
+    public byte WrapT { get; }
+    public byte MinFilter { get; }
+    public byte MagFilter { get; }
+    internal readonly int TileWidth, TileHeight, TileBytes, PaletteCount;
+    internal readonly int ImageStart, PaletteStart;
+
+    internal BtiTextureInfo(byte[] data, int tileWidth, int tileHeight, int tileBytes,
+        int imageStart, int paletteStart)
+    {
+        Width = U16(data, 2); Height = U16(data, 4); ImageFormat = data[0];
+        PaletteFormat = data[9]; PaletteCount = U16(data, 0xA);
+        MipCount = data[0x18] == 0 ? 1 : data[0x18];
+        WrapS = data[6]; WrapT = data[7]; MinFilter = data[0x14]; MagFilter = data[0x15];
+        TileWidth = tileWidth; TileHeight = tileHeight; TileBytes = tileBytes;
+        ImageStart = imageStart; PaletteStart = paletteStart;
+    }
+}
+
 /// <summary>Standalone Nintendo BTI image decoder, including indexed and CMPR GX tiles.</summary>
 public sealed class BtiTexture
 {
@@ -18,20 +45,23 @@ public sealed class BtiTexture
     public byte MagFilter { get; }
     public byte[] Rgba { get; }
 
-    private BtiTexture(int width, int height, int format, int palette, int mips, byte wrapS, byte wrapT,
-        byte minFilter, byte magFilter, byte[] rgba)
+    private BtiTexture(BtiTextureInfo info, byte[] rgba)
     {
-        Width = width; Height = height; ImageFormat = format; PaletteFormat = palette; MipCount = mips;
-        WrapS = wrapS; WrapT = wrapT; MinFilter = minFilter; MagFilter = magFilter; Rgba = rgba;
+        Width = info.Width; Height = info.Height; ImageFormat = info.ImageFormat;
+        PaletteFormat = info.PaletteFormat; MipCount = info.MipCount;
+        WrapS = info.WrapS; WrapT = info.WrapT; MinFilter = info.MinFilter;
+        MagFilter = info.MagFilter; Rgba = rgba;
     }
 
-    public static BtiTexture Read(byte[] data)
+    /// <summary>Validate the header, base image range and palette range without
+    /// allocating pixel storage. Palette indices and mip ranges are checked by
+    /// Read and CreateNativePackage when their pixels are consumed.</summary>
+    public static BtiTextureInfo ReadInfo(byte[] data)
     {
         Check(data, 0, 0x20);
         if (data.Length > MaxAssetBytes) throw new InvalidDataException("BTI exceeds asset limit.");
         int fmt = data[0], width = U16(data, 2), height = U16(data, 4);
         int palFmt = data[9], palCount = U16(data, 0xA);
-        int mips = data[0x18] == 0 ? 1 : data[0x18];
         if (width < 1 || height < 1 || width > 1024 || height > 1024)
             throw new InvalidDataException("BTI dimensions must be between 1 and 1024.");
         int tileW, tileH, tileBytes;
@@ -57,8 +87,32 @@ public sealed class BtiTexture
                 throw new InvalidDataException("Invalid BTI palette.");
             Check(data, paletteStart, palCount * 2L);
         }
-        // Dimensions are bounded to 1024 above, so this product fits in Int32.
-        var rgba = new byte[width * height * 4];
+        // A non-indexed BTI need not have a meaningful palette offset.
+        return new BtiTextureInfo(data, tileW, tileH, tileBytes, (int)imageStart,
+            indexed ? (int)paletteStart : 0);
+    }
+
+    public static BtiTexture Read(byte[] data)
+    {
+        var info = ReadInfo(data);
+        // Dimensions are bounded to 1024, so this product fits in Int32.
+        var rgba = new byte[info.Width * info.Height * 4];
+        DecodeLevel(data, info, info.Width, info.Height, info.ImageStart, rgba, 0, false);
+        return new BtiTexture(info, rgba);
+    }
+
+    // Both linear fallback decoding and indexed GX conversion write directly
+    // into the caller's final allocation. Null output validates indexed pixels
+    // on the unsupported non-power-of-two package path without allocating RGBA.
+    private static void DecodeLevel(byte[] data, BtiTextureInfo info, int width, int height,
+        int imageStart, byte[]? output, int outputStart, bool tiled)
+    {
+        int fmt = info.ImageFormat, palFmt = info.PaletteFormat, palCount = info.PaletteCount;
+        int tileW = info.TileWidth, tileH = info.TileHeight, tileBytes = info.TileBytes;
+        int paletteStart = info.PaletteStart;
+        int blocksWide = (width + tileW - 1) / tileW;
+        int blocksHigh = (height + tileH - 1) / tileH;
+        int outputColumns = (width + 3) / 4;
         for (int by = 0; by < blocksHigh; by++)
         for (int bx = 0; bx < blocksWide; bx++)
         {
@@ -69,7 +123,6 @@ public sealed class BtiTexture
                 int px = bx * tileW + x, py = by * tileH + y;
                 if (px >= width || py >= height) continue;
                 int t = y * tileW + x;
-                int dst = (py * width + px) * 4;
                 int r = 0, g = 0, b = 0, a = 255, color = 0;
                 switch (fmt)
                 {
@@ -123,152 +176,88 @@ public sealed class BtiTexture
                         else { a = 0; }
                         break;
                 }
-                rgba[dst] = (byte)r; rgba[dst + 1] = (byte)g;
-                rgba[dst + 2] = (byte)b; rgba[dst + 3] = (byte)a;
+                if (output == null) continue;
+                if (tiled)
+                {
+                    int tile = outputStart + (py / 4 * outputColumns + px / 4) * 64;
+                    int element = (py % 4 * 4 + px % 4) * 2;
+                    output[tile + element] = (byte)a;
+                    output[tile + element + 1] = (byte)r;
+                    output[tile + 32 + element] = (byte)g;
+                    output[tile + 32 + element + 1] = (byte)b;
+                }
+                else
+                {
+                    int dst = outputStart + (py * width + px) * 4;
+                    output[dst] = (byte)r; output[dst + 1] = (byte)g;
+                    output[dst + 2] = (byte)b; output[dst + 3] = (byte)a;
+                }
             }
         }
-        return new BtiTexture(width, height, fmt, palFmt, mips, data[6], data[7],
-            data[0x14], data[0x15], rgba);
     }
 
-    /// <summary>Build an immutable DNTX v2 package directly from the source's GX
-    /// tiled bytes (including all mip levels). Indexed CI formats return null
-    /// because the native DNTX sampler has no palette table.</summary>
+    /// <summary>Build an immutable DNTX v2 package from the source's GX tiled
+    /// bytes, retaining all mip levels. Indexed mips expand directly into RGBA8
+    /// tiles. Non-power-of-two images return null for the linear RGBA fallback.</summary>
     public static byte[]? CreateNativePackage(byte[] data)
     {
-        var image = Read(data);
+        var image = ReadInfo(data);
         int fmt = image.ImageFormat;
-        // DNTX does not accept palette indices; convert each indexed mip into
-        // GX-tiled RGBA8 instead of discarding the source mip chain.
-        if (fmt == 8 || fmt == 9 || fmt == 10)
-            return CreateIndexedMipPackage(data, image);
-        // Non-power-of-two BTIs are valid retail assets, but DNTX mip packages
-        // require power-of-two dimensions; callers use the RGBA base fallback.
-        if (!PowerOfTwo(image.Width) || !PowerOfTwo(image.Height)) return null;
+        bool indexed = fmt == 8 || fmt == 9 || fmt == 10;
+        if (!PowerOfTwo(image.Width) || !PowerOfTwo(image.Height))
+        {
+            // Preserve rejection of invalid base-level palette indices even
+            // when the package format cannot represent these dimensions.
+            if (indexed)
+                DecodeLevel(data, image, image.Width, image.Height, image.ImageStart, null, 0, false);
+            return null;
+        }
         int mips = image.MipCount;
         if (mips < 1 || mips > 11) throw new InvalidDataException("Invalid BTI mip count.");
-        int tileW, tileH, tileBytes;
-        switch (fmt)
-        {
-            case 0: tileW = 8; tileH = 8; tileBytes = 32; break;
-            case 1: case 2: tileW = 8; tileH = 4; tileBytes = 32; break;
-            case 3: case 4: case 5: tileW = 4; tileH = 4; tileBytes = 32; break;
-            case 6: tileW = 4; tileH = 4; tileBytes = 64; break;
-            case 14: tileW = 8; tileH = 8; tileBytes = 32; break;
-            default: return null;
-        }
-        long start = U32(data, 0x1C);
+        int tileW = image.TileWidth, tileH = image.TileHeight, tileBytes = image.TileBytes;
         int width = image.Width, height = image.Height;
-        int payload = 0;
+        int sourceBytes = 0, payload = 0;
         for (int level = 0; level < mips; level++)
         {
             int byteCount = AssetInt((long)((width + tileW - 1) / tileW) *
-                    ((height + tileH - 1) / tileH) * tileBytes);
-            Check(data, start + payload, byteCount);
-            payload = AssetInt((long)payload + byteCount);
+                ((height + tileH - 1) / tileH) * tileBytes);
+            Check(data, (long)image.ImageStart + sourceBytes, byteCount);
+            sourceBytes = AssetInt((long)sourceBytes + byteCount);
+            int nativeBytes = indexed ? AssetInt((long)((width + 3) / 4) *
+                ((height + 3) / 4) * 64) : byteCount;
+            payload = AssetInt((long)payload + nativeBytes);
+            if (payload > MaxAssetBytes - 32)
+                throw new InvalidDataException("BTI texture package exceeds budget.");
             if (level + 1 < mips && width == 1 && height == 1)
                 throw new InvalidDataException("BTI has more mip levels than image dimensions allow.");
             width = Math.Max(1, width / 2);
             height = Math.Max(1, height / 2);
         }
-        if (payload > MaxAssetBytes - 32)
-            throw new InvalidDataException("BTI texture package exceeds budget.");
         var output = new byte[payload + 32];
         output[0] = (byte)'D'; output[1] = (byte)'N';
         output[2] = (byte)'T'; output[3] = (byte)'X';
-        WriteLittle32(output, 4, 2); WriteLittle32(output, 8, fmt);
+        WriteLittle32(output, 4, 2); WriteLittle32(output, 8, indexed ? 6 : fmt);
         WriteLittle32(output, 12, image.Width); WriteLittle32(output, 16, image.Height);
         WriteLittle32(output, 20, payload); WriteLittle32(output, 24, mips);
-        Array.Copy(data, (int)start, output, 32, payload);
-        return output;
-    }
-
-    private static bool PowerOfTwo(int value) => value > 0 && (value & (value - 1)) == 0;
-
-    private static void WriteBig16(byte[] destination, int offset, int value)
-    {
-        destination[offset] = (byte)(value >> 8);
-        destination[offset + 1] = (byte)value;
-    }
-
-    private static void WriteBig32(byte[] destination, int offset, uint value)
-    {
-        destination[offset] = (byte)(value >> 24);
-        destination[offset + 1] = (byte)(value >> 16);
-        destination[offset + 2] = (byte)(value >> 8);
-        destination[offset + 3] = (byte)value;
-    }
-
-    /// <summary>Preserve each indexed CI4/CI8/CI14X2 level by expanding it into
-    /// a native GX RGBA8 4x4-tiled mip chain, with the original BTI palette.</summary>
-    private static byte[]? CreateIndexedMipPackage(byte[] source, BtiTexture image)
-    {
-        if (!PowerOfTwo(image.Width) || !PowerOfTwo(image.Height)) return null;
-        int tilesW = image.ImageFormat == 8 ? 8 : image.ImageFormat == 9 ? 8 : 4;
-        int tilesH = image.ImageFormat == 8 ? 8 : image.ImageFormat == 9 ? 4 : 4;
-        int mips = image.MipCount;
-        if (mips < 1 || mips > 11) throw new InvalidDataException("Invalid indexed BTI mip count.");
-        int width = image.Width, height = image.Height;
-        long sourceStart = U32(source, 0x1C);
-        int sourceBytes = 0, destinationBytes = 0;
-        for (int i = 0; i < mips; i++)
+        if (!indexed)
         {
-            int sourceLength = AssetInt((long)((width + tilesW - 1) / tilesW) *
-                ((height + tilesH - 1) / tilesH) * 32);
-            Check(source, sourceStart + sourceBytes, sourceLength);
-            sourceBytes = AssetInt((long)sourceBytes + sourceLength);
-            int nativeLength = AssetInt((long)((width + 3) / 4) * ((height + 3) / 4) * 64);
-            destinationBytes = AssetInt((long)destinationBytes + nativeLength);
-            if (destinationBytes > MaxAssetBytes - 32)
-                throw new InvalidDataException("Indexed BTI mip chain exceeds memory budget.");
-            if (i + 1 < mips && width == 1 && height == 1)
-                throw new InvalidDataException("Invalid indexed BTI mip count for source dimensions.");
-            width = Math.Max(1, width / 2);
-            height = Math.Max(1, height / 2);
+            Array.Copy(data, image.ImageStart, output, 32, payload);
+            return output;
         }
-        byte[] output = new byte[destinationBytes + 32];
-        output[0] = (byte)'D'; output[1] = (byte)'N';
-        output[2] = (byte)'T'; output[3] = (byte)'X';
-        WriteLittle32(output, 4, 2); WriteLittle32(output, 8, 6);
-        WriteLittle32(output, 12, image.Width); WriteLittle32(output, 16, image.Height);
-        WriteLittle32(output, 20, destinationBytes); WriteLittle32(output, 24, mips);
 
-        // Header offset changes only in this detached copy, never in caller
-        // input. Palette metadata stays stable across all mip levels.
-        byte[] detached = (byte[])source.Clone();
         width = image.Width; height = image.Height;
-        int srcOffset = 0, dstOffset = 32;
+        int srcOffset = image.ImageStart, dstOffset = 32;
         for (int level = 0; level < mips; level++)
         {
-            WriteBig16(detached, 2, width); WriteBig16(detached, 4, height);
-            WriteBig32(detached, 0x1C, (uint)(sourceStart + srcOffset));
-            BtiTexture decoded = Read(detached);
-            byte[] pixels = decoded.Rgba;
-            int cols = (width + 3) / 4, rows = (height + 3) / 4;
-            for (int by = 0; by < rows; by++)
-            for (int bx = 0; bx < cols; bx++)
-            {
-                int tile = dstOffset + (by * cols + bx) * 64;
-                for (int y = 0; y < 4; y++)
-                for (int x = 0; x < 4; x++)
-                {
-                    int px = bx * 4 + x, py = by * 4 + y;
-                    int element = (y * 4 + x) * 2;
-                    if (px >= width || py >= height) continue;
-                    int sourcePixel = (py * width + px) * 4;
-                    output[tile + element] = pixels[sourcePixel + 3];   // A
-                    output[tile + element + 1] = pixels[sourcePixel];   // R
-                    output[tile + 32 + element] = pixels[sourcePixel + 1]; // G
-                    output[tile + 32 + element + 1] = pixels[sourcePixel + 2]; // B
-                }
-            }
-            dstOffset = AssetInt((long)dstOffset + cols * rows * 64);
-            srcOffset = AssetInt((long)srcOffset + ((width + tilesW - 1) / tilesW) *
-                ((height + tilesH - 1) / tilesH) * 32);
+            DecodeLevel(data, image, width, height, srcOffset, output, dstOffset, true);
+            dstOffset += ((width + 3) / 4) * ((height + 3) / 4) * 64;
+            srcOffset += ((width + tileW - 1) / tileW) * ((height + tileH - 1) / tileH) * tileBytes;
             width = Math.Max(1, width / 2); height = Math.Max(1, height / 2);
         }
         return output;
     }
+
+    private static bool PowerOfTwo(int value) => value > 0 && (value & (value - 1)) == 0;
 
     private static void WriteLittle32(byte[] destination, int offset, int value)
     {

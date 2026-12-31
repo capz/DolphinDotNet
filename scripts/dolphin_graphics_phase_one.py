@@ -26,8 +26,10 @@ PATCHES=(('orthographic red',80,288,(220,40,40),8),
          ('retained gradient',176,36,(120,0,120),12),
          ('primitive box',544,40,(40,180,220),8),
          ('primitive sphere',608,40,(40,180,220),8),
-         ('screen capture first object',36,32,(20,200,120),8),
-         ('screen capture cached world transform',116,32,(200,40,160),8),
+         # Row 32 is the EFB downsampling transition from the console overlay;
+         # use the shape interiors while retaining the same color tolerances.
+         ('screen capture first object',36,36,(20,200,120),8),
+         ('screen capture cached world transform',116,36,(200,40,160),8),
          ('alpha OR low branch',10,96,(255,255,255),8),
          ('alpha OR rejected middle',160,96,(220,40,40),8),
          ('alpha OR high branch',300,96,(255,255,255),8),

@@ -4,7 +4,7 @@ namespace Dolphin.Graphics;
 
 internal static class NativeGraphics
 {
-    internal static int IplFontCreate(int[] metrics,int linear)=>throw Unsupported();
+    internal static int PlatformFontCreate(int[] metrics,int linear)=>throw Unsupported();
     internal static int DeviceConfigureQuality(int resolution,int scan,int widescreen,int aa)=>throw new PlatformNotSupportedException("Requires AOT.");
     internal static int DeviceConfigureDisplay(int resolution,int scan,int widescreen)=>throw new PlatformNotSupportedException("Requires AOT.");
     internal static int DeviceDisplayStat(int kind)=>throw new PlatformNotSupportedException("Requires AOT.");
@@ -68,6 +68,8 @@ internal static class NativeGraphics
     internal static int TextureCreateRange(int width,int height,byte[] rgba,int offset,int linear)=>throw Unsupported();
     internal static int TextureCreate(int width,int height,byte[] rgba,int linear) => throw Unsupported();
     internal static int TexturePng(byte[] png,int linear) => throw Unsupported();
+    internal static int TexturePngAlpha(byte[] png,int linear) => throw Unsupported();
+    internal static int FontPackage(byte[] package,int linear) => throw Unsupported();
     internal static int TexturePackage(byte[] package,int linear) => throw Unsupported();
     internal static int TextureSampler(int token,int wrapS,int wrapT,int minFilter,int magFilter,float lodBias) => throw Unsupported();
     internal static int TextureDimension(int token,int axis) => throw Unsupported();
@@ -114,6 +116,7 @@ internal static class NativeGraphics
     internal static int MeshCreateColor(VertexPositionColor[] vertices,ushort[]? indices,int format,int dynamic) => throw Unsupported();
     internal static int MeshUpdateColor(int token,VertexPositionColor[] vertices,int offset,int count,int format) => throw Unsupported();
     internal static int MeshCreateTexture(VertexPositionColorTexture[] vertices,ushort[]? indices,int format,int dynamic) => throw Unsupported();
+    internal static int MeshCreateTextureRange(VertexPositionColorTexture[] vertices,int vertexCount,ushort[]? indices,int indexCount,int format,int dynamic) => throw Unsupported();
     internal static int MeshUpdateTexture(int token,VertexPositionColorTexture[] vertices,int offset,int count,int format) => throw Unsupported();
     internal static int MeshCreateNormal(VertexPositionNormalColorTexture[] vertices,ushort[]? indices,int format,int dynamic) => throw Unsupported();
     internal static int MeshCreateNormalRange(VertexPositionNormalColorTexture[] vertices,int vertexCount,ushort[]? indices,int indexCount,int format,int dynamic) => throw Unsupported();

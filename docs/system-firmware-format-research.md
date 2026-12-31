@@ -147,4 +147,4 @@ decoded sizes 593,636 and 65,808 bytes. Complete catalogs enumerate them without
 transforming their bytes. Encoding evidence deliberately excludes this region,
 since unchanged font records are valid under both interpretations of the boot
 region. Synthetic font literals test enumeration and that fonts alone cannot
-establish an encoding. The existing native IplFont/SystemFont behavior is unchanged.
+establish an encoding. The existing native PlatformFont/SystemFont behavior is unchanged.

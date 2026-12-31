@@ -117,6 +117,7 @@ public sealed class DndRunTool : Microsoft.Build.Utilities.Task, ICancelableTask
       <_DndArgs Include="--native-features;$(DndNativeFeatures)" Condition="'$(DndNativeFeatures)' != ''" />
       <_DndArgs Include="--native-sources;@(DndNativeSource->'%(FullPath)', '|')" Condition="'@(DndNativeSource)' != ''" />
       <_DndArgs Include="--managed-heap-bytes;$(DndManagedHeapBytes)" Condition="'$(DndManagedHeapBytes)' != ''" />
+      <_DndArgs Include="--model-package-compaction;$(DndModelPackageCompaction)" Condition="'$(DndModelPackageCompaction)' != ''" />
       <_DndArgs Include="--dolphin;$(DolphinPath)" Condition="'$(DolphinPath)' != ''" />
       <_DndArgs Include="--sample-controls;$(DndSampleControls)" Condition="'$(DndSampleControls)' != ''" />
       <_DndArgs Include="--debug-symbols;$(DndDebugSymbols);--gdb-transport;$(DndGdbTransport)" />

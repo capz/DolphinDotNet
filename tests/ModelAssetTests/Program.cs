@@ -93,6 +93,37 @@ MipBudgetTests.Run(root,output);
 string gltf=Path.Combine(output,"animated.gltf"),package=Path.Combine(output,"sd","animated.dndmodel");File.WriteAllText(gltf,root.ToJsonString());ModelConverter.Convert(gltf,package);
 byte[] bytes=File.ReadAllBytes(package);if(BinaryPrimitives.ReadUInt32BigEndian(bytes)!=0x444e444d)throw new Exception("Package magic.");
 int textureOffset=checked((int)BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan(16+3*16+4)));var texture=bytes.AsSpan(textureOffset+4+28,64);if(texture[0]!=255||texture[1]!=0||texture[3]!=30||texture[32]!=0||texture[33]!=50||texture[40]!=40)throw new Exception("GX RGBA8 tile fixture.");
+{
+    string target=Path.Combine(output,"sd","cmpr.dndmodel");
+    ModelConverter.Convert(gltf,target,new ImportOptions { CompressModelTextures=true });
+    byte[] cmpr=File.ReadAllBytes(target);
+    int at=BinaryPrimitives.ReadInt32BigEndian(cmpr.AsSpan(68))+4;
+    var record=cmpr.AsSpan(at,60);
+    if((BinaryPrimitives.ReadInt32BigEndian(record[20..])&~1)!=ModelTexture.Cmpr ||
+        BinaryPrimitives.ReadInt32BigEndian(record[24..])!=32 ||
+        !record.SequenceEqual(ModelTexture.Compress(bytes.AsSpan(textureOffset+4,92))) ||
+        !record.SequenceEqual(ModelTexture.Compress(record)))
+        throw new Exception("CMPR 4x4 padding or sampler");
+    var rgba=bytes.AsSpan(textureOffset+4,92).ToArray();
+    // A black gutter and a white highlight must not turn orange fur grey.
+    var accent=(byte[])rgba.Clone();
+    for(int i=0;i<16;i++){
+        accent[28+i*2]=255;
+        accent[29+i*2]=(byte)(i<4?0:255);
+        accent[60+i*2]=(byte)(i<4?0:i<14?118:255);
+        accent[61+i*2]=(byte)(i<14?0:255);
+    }
+    var block=ModelTexture.Compress(accent).AsSpan(28,8);
+    int index=block[5]>>6;
+    if(index>1||(BinaryPrimitives.ReadUInt16BigEndian(block[(index*2)..])&0xf81f)!=0xf800)
+        throw new Exception("CMPR saturated accent lost to black and white endpoints");
+    rgba[28]=127;
+    if(!ModelTexture.Compress(rgba).SequenceEqual(rgba))throw new Exception("Smooth alpha lost");
+    rgba[28]=0;
+    if((ModelTexture.Compress(rgba)[32]>>6)!=3)throw new Exception("Cutout coverage lost");
+    rgba[20]=1;
+    try{ModelTexture.Compress(rgba);throw new Exception("Unknown sampler accepted");}catch(InvalidDataException){}
+}
 ModelConverter.Convert(gltf,package+".second");if(!bytes.SequenceEqual(File.ReadAllBytes(package+".second")))throw new Exception("Nondeterministic package.");
 {
     // glTF BLEND maps to DNMD mode bit 2, consumed by the existing depth-sorted
@@ -229,7 +260,36 @@ using(var drawingImage=new RasterImage(5,3,new Rgba32(10,20,30,40)))
     if(packed.Length!=160||BinaryPrimitives.ReadInt32LittleEndian(packed.AsSpan(4,4))!=1||packed[32]!=40||packed[33]!=10||packed[64]!=20||packed[65]!=30||packed[96]!=40||packed[98]!=0)throw new Exception("Drawing texture packing or tile padding.");
     byte[] font=DrawingPackages.Font(drawingImage,1,1,32,15);
     if(font.Length!=192||font[0]!='D'||font[1]!='N'||font[2]!='F'||font[3]!='T'||BinaryPrimitives.ReadInt32LittleEndian(font.AsSpan(24,4))!=packed.Length)throw new Exception("Drawing font header.");
+    if(!font.AsSpan(32).SequenceEqual(packed))throw new Exception("Default font must preserve RGBA8 pixels.");
     try{DrawingPackages.Font(drawingImage,2,2);throw new Exception("Invalid font accepted.");}catch(ArgumentException){}
+}
+
+using(var white=new RasterImage(8,4,new Rgba32(255,255,255,200)))
+{
+    white[0,0]=new Rgba32(0,0,0,0);
+    if(DrawingPackages.Font(white,1,1,32,32).Length!=96||
+       DrawingPackages.Font(white,1,1,32,32,FontTextureFormat.Rgba8).Length!=192)
+        throw new Exception("White mask format selection failed.");
+    white[0,0]=new Rgba32(254,255,255,1);
+    if(DrawingPackages.Font(white,1,1,32,32).Length!=192)throw new Exception("Colored glyph lost.");
+}
+
+using(var mask=new RasterImage(17,15))
+{
+    for(int y=0;y<15;y++)for(int x=0;x<17;x++)
+        mask[x,y]=new Rgba32(12,34,56,(byte)(y*17+x+1));
+    byte[] font=DrawingPackages.Font(mask,1,1,32,255,FontTextureFormat.Ia4);
+    int ReadHeader(int at)=>BinaryPrimitives.ReadInt32LittleEndian(font.AsSpan(at,4));
+    if(font.Length!=64+24*16||ReadHeader(24)!=font.Length-32||ReadHeader(32)!=0x58544e44||
+        ReadHeader(36)!=1||ReadHeader(40)!=2||ReadHeader(44)!=17||ReadHeader(48)!=15||ReadHeader(52)!=24*16)
+        throw new Exception("Invalid IA4 font package or texture header.");
+    // Cover every nonzero byte alpha and transparent padding across 12 GX tiles.
+    for(int y=0;y<16;y++)for(int x=0;x<24;x++)
+    {
+        int at=64+(y/4*3+x/8)*32+y%4*8+x%8;
+        int alpha=x<17&&y<15?(int)Math.Round((y*17+x+1)/17.0):0;
+        if(font[at]!=alpha*16+15)throw new Exception($"IA4 mask mismatch at {x},{y}.");
+    }
 }
 
 using(var mipImage=new RasterImage(8,4,new Rgba32(10,20,30,40)))

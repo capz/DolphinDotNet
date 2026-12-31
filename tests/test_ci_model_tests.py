@@ -29,23 +29,21 @@ class ModelAcceptanceSchedulingTests(unittest.TestCase):
         self.assertEqual(commands[generated][-1], commands[acceptance][-1])
 
     def test_native_recording_and_aot_binaries_execute_on_macos(self):
-        with tempfile.TemporaryDirectory() as tmp, patch.object(ci, "run") as run, patch.object(ci.sys, "platform", "darwin"):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(ci, "run") as run, patch.object(ci.sys, "platform", "darwin"), patch.object(ci.Path, "read_text", return_value=""), patch.object(ci.subprocess, "check_output", return_value=""):
             ci.main(tmp)
         commands = [list(map(str, call.args)) for call in run.call_args_list]
-        for name in ("model-inflate", "model-native", "model-recording", "system-model-recording",
-                     "model-package-smoke", "model-smoke"):
+        for name in ("model-residency-0", "model-residency-1", "model-inflate",
+                     "model-native", "model-recording", "system-model-recording",
+                     "model-smoke", "model-dnmd-smoke"):
             self.assertTrue(any(Path(c[0]).name == name for c in commands), name)
-        package_link = next(c for c in commands if "-o" in c and Path(c[-1]).name == "model-package-smoke")
-        self.assertIn("-DDND_SELECTIVE_RUNTIME", package_link)
-        for optional in ("source/model_obj.c", "source/model_source.c", "source/model_ufbx.c", "source/aram.c"):
-            self.assertNotIn(optional, package_link)
         self.assertTrue(any(c[-1] == "--gc-stress" for c in commands))
         self.assertTrue(any("-Wl,-dead_strip" in c for c in commands))
         self.assertFalse(any("--wrap=" in arg for c in commands for arg in c))
         exceptions = [c for c in commands if "-Wno-unused-function" in c]
         self.assertEqual(len(exceptions), 2)
-        self.assertEqual({Path(c[c.index("-c")+1]).name for c in exceptions},
-                         {"model-package-smoke.c", "model-smoke.c"})
+        for command in exceptions:
+            self.assertIn("-c", command)
+            self.assertTrue(any(arg.endswith(("model-smoke.c", "model-dnmd-smoke.c")) for arg in command))
         for allocation in ("malloc", "calloc", "realloc", "aligned_alloc"):
             self.assertTrue(any(f"-D{allocation}=__wrap_{allocation}" in c for c in commands))
         smoke_runs = [i for i, c in enumerate(commands) if Path(c[0]).name == "model-smoke"]

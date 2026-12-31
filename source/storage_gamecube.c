@@ -11,9 +11,27 @@
 #include <string.h>
 
 static void *workareas[2];
+static volatile bool card_removed[2];
 static char games[2][5], companies[2][3];
 static bool card_initialized;
-
+#include "dnd_card_serials.inc"
+static void card_detached(s32 slot,s32 result) {
+  (void)result;
+  if(slot>=0&&slot<2)card_removed[slot]=true;
+}
+bool dnd_gc_card_current(int device) {
+  int slot=device-4;
+  if(slot<0||slot>1||!workareas[slot]||card_removed[slot])return false;
+  s32 size=0,sector=0;
+  int rc=CARD_ProbeEx(slot,&size,&sector);
+  if(rc==CARD_ERROR_NOCARD||rc==CARD_ERROR_WRONGDEVICE)card_removed[slot]=true;
+  return !card_removed[slot];
+}
+int dnd_gc_card_read_serials(int device,int fields,unsigned char output[20]) {
+  int slot=device-4;
+  if(slot<0||slot>1||!dnd_gc_card_current(device))return -1001;
+  return card_serial_snapshot(slot,workareas[slot],fields,&card_removed[slot],output);
+}
 #ifdef DND_FEATURE_STORAGE
 #include "dnd_fst.h"
 #include "dnd_file_extents.h"
@@ -23,26 +41,39 @@ static bool card_initialized;
 #include <fcntl.h>
 #include <iso9660.h>
 #include <ogc/dvd.h>
+#include <ogc/mmce.h>
 #include <sdcard/gcsd.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
-static const char *names[] = {"carda", "cardb", "sd", "dvd", "mca", "mcb", "gcloader"};
+#include <sys/iosupport.h>
+#include "storage_ode.inc"
+static const char *names[] = {"carda", "cardb", "sd", "dvd", "mca", "mcb", "gcloader", "fldrv", "wkf", "fdffs"};
 /* Retain the mounted cache-layer device and partition offset, so extent
  * inspection sees the same filesystem state as the devoptab writer. */
-static DvmDisc *mounted_discs[7];
-static sec_t mounted_partition_lba[7];
+static DvmDisc *mounted_discs[DND_DEVICE_COUNT];
+static sec_t mounted_partition_lba[DND_DEVICE_COUNT];
 #include "storage_disc_gate.inc"
-static MountDiscGate *mount_gates[7];
-static DISC_INTERFACE *mount_interfaces[7];
+static MountDiscGate *mount_gates[DND_DEVICE_COUNT];
+static DISC_INTERFACE *mount_interfaces[DND_DEVICE_COUNT];
 void dnd_gc_storage_invalidate(int device) {
-  if(device>=0&&device<7&&mount_gates[device])mount_gates[device]->removed=true;
+  if(device>=0&&device < DND_DEVICE_COUNT&&mount_gates[device])mount_gates[device]->removed=true;
 }
 int dnd_gc_disc_presence(void);
 int dnd_gc_storage_presence(int device) {
   if(device==3)return dnd_gc_disc_presence();
-  DISC_INTERFACE *iface=device>=0&&device<7?mount_interfaces[device]:NULL;
+  DISC_INTERFACE *iface=device>=0&&device < DND_DEVICE_COUNT?mount_interfaces[device]:NULL;
   return iface&&iface->isInserted?(iface->isInserted(iface)?1:0):3;
+}
+int dnd_gc_storage_mounted_media(int device) {
+  if(device>=DND_FLIPPY)return DND_STORAGE_MEDIA_FLIPPY+device-DND_FLIPPY;
+  const DISC_INTERFACE *iface = mount_interfaces[device];
+  if (!iface) return DND_STORAGE_MEDIA_NONE;
+  if (iface == &__io_gcode) return DND_STORAGE_MEDIA_GC_LOADER;
+  if (iface->ioType >= DEVICE_TYPE_GAMECUBE_MMCE(0) &&
+      iface->ioType <= DEVICE_TYPE_GAMECUBE_MMCE(2)) return DND_STORAGE_MEDIA_MMCE;
+  if (iface->features & FEATURE_GAMECUBE_PORT1) return DND_STORAGE_MEDIA_SD_SP1;
+  return DND_STORAGE_MEDIA_SD;
 }
 static int extent_sector_read(void *context,uint64_t lba,void *buffer) {
   DvmDisc *disc=context;
@@ -50,7 +81,7 @@ static int extent_sector_read(void *context,uint64_t lba,void *buffer) {
   return dvmDiscReadSectors(disc,buffer,(sec_t)lba,1)?0:-EIO;
 }
 int dnd_gc_contiguous_extents(int device,const char *native_path,unsigned *extents) {
-  if(device<0 || device>=7 || !mounted_discs[device])return -ENODEV;
+  if(device<0 || device >= DND_DEVICE_COUNT || !mounted_discs[device])return -ENODEV;
   if(mounted_discs[device]->sector_sz!=512)return -ENOTSUP;
   const char *colon=strchr(native_path,':');
   if(!colon || colon[1]!='/')return -EINVAL;
@@ -132,10 +163,14 @@ bool dnd_gc_mount_disc(int format);
 void dnd_gc_unmount_disc(void);
 bool dnd_gc_mount_volume(const DndMountConfiguration *request,DndMountConfiguration *effective) {
   int device=request->device;
-  if (device < 0 || (device > 2 && device != 6))return false;
+  if(device==DND_FLIPPY||device==DND_FLIPPY_FLASH){
+    if(request->partition_lba!=-1||request->filesystem||!flippy_mount(device))return false;
+    *effective=*request;return true;
+  }
+  if (device < 0 || (device > 2 && device != 6 && device != DND_WKF))return false;
   DISC_INTERFACE *iface = device == 0   ? get_io_gcsda()
                           : device == 1 ? get_io_gcsdb()
-                          : device == 2 ? get_io_gcsd2() : &__io_gcode;
+                          : device == 2 ? get_io_gcsd2() : device==DND_WKF ? &wkf_interface : &__io_gcode;
   dvmRegisterFsDriver(&g_vfatFsDriver);dvmRegisterFsDriver(&g_exfatFsDriver);
   DvmDisc *raw=iface?dvmDiscCreate(iface):NULL;
   if(!raw)return false;
@@ -177,11 +212,12 @@ bool dnd_gc_mount(int device) {
 #endif
 bool dnd_gc_storage_unmount(int device) {
 #ifdef DND_FEATURE_STORAGE
+  if(device==DND_FLIPPY||device==DND_FLIPPY_FLASH)return RemoveDevice(device==DND_FLIPPY?"fldrv:":"fdffs:")==0;
   if (device == 3) {
     dnd_gc_unmount_disc();
     return true;
   }
-  if ((device >= 0 && device < 3) || device == 6) {
+  if ((device >= 0 && device < 3) || device == 6 || device==DND_WKF) {
     if(!dvmUnmountVolume(names[device]))return false;
     mounted_discs[device] = NULL;
     mounted_partition_lba[device] = 0;
@@ -191,6 +227,7 @@ bool dnd_gc_storage_unmount(int device) {
 #endif
   if (device >= 4 && device < 6) {
     int slot = device - 4;
+    card_removed[slot] = true;
     CARD_Unmount(slot);
     free(workareas[slot]);
     workareas[slot] = NULL;
@@ -218,14 +255,18 @@ bool dnd_gc_card_mount(int device, const char *game, const char *company) {
   void *area = memalign(32, CARD_WORKAREA);
   if (!area)
     return false;
-  if (CARD_Mount(slot, area, NULL) < 0) {
+  card_removed[slot]=false;
+  if (CARD_Mount(slot, area, card_detached) < 0 || card_removed[slot]) {
+    card_removed[slot]=true;
+    CARD_Unmount(slot);
     free(area);
     return false;
   }
   workareas[slot] = area;
   strcpy(games[slot], game);
   strcpy(companies[slot], company);
-  if (dnd_gc_card_recover(device) < 0) {
+  if (dnd_gc_card_recover(device) < 0 || card_removed[slot]) {
+    card_removed[slot]=true;
     CARD_Unmount(slot);
     free(area);
     workareas[slot] = NULL;

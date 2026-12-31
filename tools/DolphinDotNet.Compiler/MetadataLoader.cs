@@ -5,13 +5,15 @@ internal static class MetadataLoader
 {
  public static void LoadInto(CompilationModel model,MetadataReader md,string assemblyName)
  {
-  var pending=new List<(TypeDefinitionHandle Handle,string Ns,string Name,string Full,string? Base,bool Interface,bool ValueType,string[] Interfaces)>();
+  var pending=new List<(TypeDefinitionHandle Handle,string Ns,string Name,string Full,string? Base,bool Interface,bool ValueType,string[] Interfaces,bool FrameworkStream)>();
   foreach(var th in md.TypeDefinitions)
   {
    var type=md.GetTypeDefinition(th);var ns=md.GetString(type.Namespace);var name=md.GetString(type.Name);if(name=="<Module>")continue;
    var full=DefinitionFullName(md,th);var baseType=ResolveTypeName(md,type.BaseType);var isInterface=(type.Attributes&TypeAttributes.Interface)!=0;
    var interfaces=type.GetInterfaceImplementations().Select(h=>ResolveTypeName(md,md.GetInterfaceImplementation(h).Interface)).Where(x=>x is not null).Cast<string>().ToArray();
-   pending.Add((th,ns,name,full,baseType,isInterface,baseType=="System.ValueType"||baseType=="System.Enum",interfaces));
+   var frameworkStream=false;
+   if(type.BaseType.Kind==HandleKind.TypeReference){var rawBase=md.GetTypeReference((TypeReferenceHandle)type.BaseType);frameworkStream=md.GetString(rawBase.Namespace)=="System.IO"&&md.GetString(rawBase.Name) is "Stream" or "MemoryStream" or "FileStream";}
+   pending.Add((th,ns,name,full,baseType,isInterface,baseType=="System.ValueType"||baseType=="System.Enum",interfaces,frameworkStream));
   }
   var unresolved=new HashSet<string>(pending.Select(x=>x.Full));
   while(unresolved.Count>0)
@@ -30,7 +32,7 @@ internal static class MetadataLoader
      if(fieldCode==SignatureTypeCode.GenericTypeInstance) { fieldReader.Offset--;var layout=GenericSharing.ReadGenericLocalLayout(md,ref fieldReader,model);aggregateSize=layout.Size;embedded=layout.References; }
      model.Fields[(p.Full,name)]=new(p.Full,name,isStatic?0:offset,reference,isStatic,size,aggregateSize,embedded);if(!isStatic)offset+=size;
     }
-    model.Types[p.Full]=new(p.Ns,p.Name,p.Full,p.Base,p.ValueType?Math.Max(offset,type.GetLayout().Size):Align(offset,8),p.Interface,p.ValueType,p.Interfaces);unresolved.Remove(p.Full);progress=true;
+    model.Types[p.Full]=new(p.Ns,p.Name,p.Full,p.Base,p.ValueType?Math.Max(offset,type.GetLayout().Size):Align(offset,8),p.Interface,p.ValueType,p.Interfaces,FrameworkStreamBase:p.FrameworkStream);unresolved.Remove(p.Full);progress=true;
     foreach(var mh in type.GetMethods()){var m=md.GetMethodDefinition(mh);var key=new MethodKey(p.Full,md.GetString(m.Name),assemblyName,Convert.ToHexString(md.GetBlobBytes(m.Signature)));var sig=ReadMethodSignature(md,m.Signature);model.Methods[key]=new(key,mh,(m.Attributes&MethodAttributes.Static)!=0,sig.Parameters,sig.ReturnsValue,assemblyName,(m.Attributes&MethodAttributes.Virtual)!=0,(m.Attributes&MethodAttributes.Abstract)!=0,(m.Attributes&MethodAttributes.NewSlot)!=0,p.Interface,p.Base=="System.MulticastDelegate");}
    }
    if(!progress)throw new InvalidDataException("Unable to resolve type layout inheritance.");

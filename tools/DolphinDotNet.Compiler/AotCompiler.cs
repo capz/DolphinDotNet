@@ -33,7 +33,6 @@ internal static class AotCompiler
             if(!model.Methods.TryGetValue(entryKey,out var entryMethod))throw new InvalidDataException("Entry point missing from model.");
 
             var graph=new DependencyGraph();var valueOutput=new List<ValueIrMethod>();var queue=new Queue<MethodModel>();var queued=new HashSet<MethodKey>();
-            var virtuals=new VirtualReachability(model);
             queue.Enqueue(entryMethod);queued.Add(entryMethod.Key);
             while(queue.Count>0)
             {
@@ -44,7 +43,7 @@ internal static class AotCompiler
                 var cil=CilDecoder.Decode(ilBytes);
                 var cfg=CilControlFlowGraph.Build(cil,body.ExceptionRegions);
                 var localStorage=ReadLocalStorage(assembly,method,model);
-                var argumentKinds=(method.IsStatic?Array.Empty<CilStackKind>():new[]{CilStackKind.ObjectReference}).Concat(method.Abi?.Parameters??Array.Empty<CilStackKind>()).ToArray();
+                var argumentKinds=(method.IsStatic?Array.Empty<CilStackKind>():new[]{model.Types[method.Key.TypeName].IsValueType?CilStackKind.ManagedPointer:CilStackKind.ObjectReference}).Concat(method.Abi?.Parameters??Array.Empty<CilStackKind>()).ToArray();
                 CilStackAnalysis stackAnalysis;try{stackAnalysis=CilStackAnalyzer.Analyze(cfg,i=>ResolveCallEffect(assembly.Metadata,model,i,method),method.ReturnsValue,body.ExceptionRegions,argumentKinds,localStorage.Select(s=>s.Size>0?CilStackKind.ManagedPointer:s.Kind).ToArray(),i=>FieldStackKind(ResolveField(assembly.Metadata,model,i,method),i.OpCode==0x7b));}catch(Exception ex){if(Environment.GetEnvironmentVariable("DND_DEBUG_IL")=="1")foreach(var i in cil)Console.Error.WriteLine($"{i.Offset:x4} {i.OpCode:x4} {i.Operand} {ResolveCallEffect(assembly.Metadata,model,i,method)}");throw new InvalidDataException($"Stack analysis failed for {method.Key}: {ex.Message}",ex);}
                 ValueIrMethod valueIr;
                 try {
@@ -54,7 +53,7 @@ internal static class AotCompiler
 
                 ValueIrVerifier.Verify(valueIr);valueOutput.Add(valueIr);
                 Discover(valueIr,model,graph);
-                virtuals.Discover(valueIr,graph);
+                DiscoverVirtuals(model,graph,valueOutput);
                 DiscoverTypeInitializers(model,graph);
                 DiscoverAsyncServices(model,graph);
                 foreach(var key in graph.Methods)
@@ -102,75 +101,61 @@ internal static class AotCompiler
             if(method.Key.Name==".cctor"&&graph.Types.Contains(method.Key.TypeName))graph.AddMethod(method.Key);
     }
 
-    // A type reference alone does not make every virtual body reachable. For
-    // example, a synchronous MemoryStream should not start the async worker.
-    private sealed class VirtualReachability(CompilationModel model)
+    private static void DiscoverVirtuals(CompilationModel model,DependencyGraph graph,IReadOnlyList<ValueIrMethod> methods)
     {
-        private readonly ILookup<string,MethodModel> definitions=model.Methods.Values
-            .Where(m=>m.IsVirtual&&!m.Key.Signature.Contains("|g:")).ToLookup(m=>m.Key.TypeName);
-        private readonly HashSet<(string Type,string Name,int Arity)> calls=new();
-        // StringBindings and ComparisonBindings invoke these without callvirt.
-        private readonly HashSet<(string Name,int Arity)> implicitCalls=new()
+        // Populate slot metadata without making every body reachable. In
+        // particular, synchronous Stream use must not retain its unused async
+        // virtuals and start a service thread solely through that vtable.
+        foreach(var type in graph.Types.ToArray())
         {
-            ("ToString",0),("Equals",1),("GetHashCode",0),("CompareTo",1)
-        };
-        private int typeCount;
-
-        public void Discover(ValueIrMethod body,DependencyGraph graph)
-        {
-            var previousCalls=calls.Count;
-            foreach(var instruction in body.Blocks.SelectMany(b=>b.Instructions))
+            var tm=model.Types.GetValueOrDefault(type);var original=tm?.GenericDefinition??type;
+            foreach(var definition in model.Methods.Values.Where(m=>m.IsVirtual&&m.Key.TypeName==original&&!m.Key.Signature.Contains("|g:")).ToArray())
             {
-                var target=instruction switch
-                {
-                    ValueIrCall { Virtual:true } call=>call.Target,
-                    ValueIrLoadFunction { Virtual:true } function=>function.Target,
-                    _=>null
-                };
-                if(target==null)continue;
-                // BaseType stores the open definition even for a non-generic
-                // subclass of a closed generic. Normalize call sites to match.
-                var declaringType=model.Types.GetValueOrDefault(target.TypeName)?.GenericDefinition??target.TypeName;
-                calls.Add((declaringType,target.Name,model.Methods[target].ParameterCount));
-            }
-            // Revisit old receivers for new calls and old calls for new receivers.
-            if(typeCount==graph.Types.Count&&previousCalls==calls.Count)return;
-            typeCount=graph.Types.Count;
-            // Interface maps require every slot, even when only one member is
-            // called. This includes inherited implementations on a base class.
-            foreach(var type in graph.Types)
-                if(model.Types.TryGetValue(type,out var iface)&&iface.IsInterface)
-                    foreach(var contract in definitions[type])
-                        implicitCalls.Add((contract.Key.Name,contract.ParameterCount));
-
-            foreach(var type in graph.Types)
-            {
-                if(!model.Types.TryGetValue(type,out var receiver))continue;
-                foreach(var definition in definitions[receiver.GenericDefinition??type])
-                {
-                    if(!Required(receiver,definition))continue;
-                    if(!model.Assemblies.TryGetValue(definition.AssemblyName,out var assembly)||assembly.Metadata.GetMethodDefinition(definition.Handle).RelativeVirtualAddress==0)continue;
-                    var method=receiver.TypeArguments is { } args?MetadataResolver.Specialize(assembly.Metadata,model,definition,args,Array.Empty<GenericRepresentation>()):definition;
-                    graph.AddMethod(method.Key);
-                }
+                if(!model.Assemblies.TryGetValue(definition.AssemblyName,out var assembly)||assembly.Metadata.GetMethodDefinition(definition.Handle).RelativeVirtualAddress==0)continue;
+                if(tm?.TypeArguments is { } args)MetadataResolver.Specialize(assembly.Metadata,model,definition,args,Array.Empty<GenericRepresentation>());
             }
         }
-
-        private bool Required(TypeModel receiver,MethodModel method)
+        var instructions=methods.SelectMany(m=>m.Blocks).SelectMany(b=>b.Instructions).ToArray();
+        var dispatchTargets=instructions.Select(i=>i switch
         {
-            // Specialization materializes the generic slot layout. Keep it
-            // complete, along with explicit and name-qualified implementations.
-            if(receiver.TypeArguments!=null||method.ExplicitContracts!=null||method.Key.Name.Contains('.'))return true;
-            // Conservatively include overloads with the same name and arity.
-            // Exact slot matching across assembly-local tokens stays in the backend.
-            if(implicitCalls.Contains((method.Key.Name,method.ParameterCount)))return true;
-            TypeModel? current=receiver;
-            while(current!=null)
+            ValueIrCall {Virtual:true} call=>(MethodKey?)call.Target,
+            ValueIrLoadFunction {Virtual:true} function=>(MethodKey?)function.Target,
+            _=>null
+        }).Where(k=>k is not null).Select(k=>model.Methods.GetValueOrDefault(k!)).Where(m=>m is not null).Cast<MethodModel>().ToArray();
+        var comparison=instructions.Any(i=>i is ValueIrDefaultComparison);
+        var text=instructions.Any(i=>i is ValueIrObjectText {BaseCall:false});
+        var equality=comparison||instructions.Any(i=>i is ValueIrObjectEquals {Identity:false});
+        var hash=comparison||instructions.Any(i=>i is ValueIrObjectHash {Identity:false});
+        var allMethods=model.Methods.Keys.ToHashSet();
+        bool DerivesFrom(string type,string parent)
+        {
+            while(model.Types.TryGetValue(type,out var tm))
             {
-                if(calls.Contains((current.FullName,method.Key.Name,method.ParameterCount)))return true;
-                current=current.BaseType is { } parent?model.Types.GetValueOrDefault(parent):null;
+                if(type==parent)return true;
+                type=tm.BaseType??"";
             }
             return false;
+        }
+        foreach(var type in graph.Types.ToArray())
+        {
+            if(!model.Types.TryGetValue(type,out var tm)||tm.IsInterface)continue;
+            foreach(var method in ValueCBackend.VirtualSlots(type,model,allMethods))
+            {
+                if(method.IsAbstract)continue;
+                if((text&&method.Key.Name=="ToString"&&method.ParameterCount==0)||
+                   (equality&&method.Key.Name=="Equals"&&method.ParameterCount==1)||
+                   (hash&&method.Key.Name=="GetHashCode"&&method.ParameterCount==0)||
+                   (comparison&&(method.Key.Name=="CompareTo"||method.ExplicitContracts?.Any(c=>c.Method=="CompareTo")==true))||
+                   dispatchTargets.Any(target=>!target.DeclaringTypeIsInterface&&DerivesFrom(type,target.Key.TypeName)&&MethodSignatureIdentity.Matches(target,method,model)))
+                    graph.AddMethod(method.Key);
+            }
+            // Interface maps currently contain complete contract tables. Keep
+            // every implementation in a reachable map, including implicit,
+            // inherited and explicit implementations, while pruning unrelated
+            // class slots. Entries retain their original stable slot numbers.
+            foreach(var iface in ValueCBackend.InterfaceClosure(type,model))
+                foreach(var implementation in ValueCBackend.InterfaceImplementations(type,iface,model,allMethods))
+                    graph.AddMethod(implementation.Key);
         }
     }
 
