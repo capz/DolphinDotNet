@@ -164,20 +164,20 @@ public sealed class MemoryCard : IDisposable
         try{
             // Capture the acquired lease even if the card was just removed.
             // Reads validate freshness; cleanup only releases this generation.
-            session=MemoryCardManager.Check(NativeStorage.CardSession((int)device));
+            session=MemoryCardResult.Check(NativeStorage.CardSession((int)device));
             if(session==0)throw new global::System.IO.IOException("Memory card mount has no active session.");
             return new MemoryCard(device,session);
         }catch{if(session>0)NativeStorage.CardRelease((int)device,session);throw;}
     }
     private void CheckDisposed(){if(disposed)throw new ObjectDisposedException("MemoryCard");}
-    private void Check(){CheckDisposed();MemoryCardManager.Check(NativeStorage.CardValidateSession((int)device,session));}
+    private void Check(){CheckDisposed();MemoryCardResult.Check(NativeStorage.CardValidateSession((int)device,session));}
     private byte[] ReadSerialData(int fields)
     {
         CheckDisposed();
         if(!Dolphin.Threading.Tasks.Scheduler.IsApplicationThread)throw new InvalidOperationException("Read memory card serials on the application executor.");
         Check();
         var bytes=new byte[MemoryCardSerials.NativeBytes];
-        MemoryCardManager.Check(NativeStorage.CardReadSerials((int)device,session,fields,bytes));
+        MemoryCardResult.Check(NativeStorage.CardReadSerials((int)device,session,fields,bytes));
         return bytes;
     }
     /// <summary>Read the twelve-byte device flash ID from this mounted card.
