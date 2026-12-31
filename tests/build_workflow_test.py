@@ -249,6 +249,7 @@ with tempfile.TemporaryDirectory(prefix="dnd workflow & ") as temp:
                   '--native-sources', f'{extension}|{header}',
                   env={**tool_env, 'DND_PROBE_NATIVE_OUTPUT': str(heap_capture),
                        'DND_PROBE_BUNDLE_OUTPUT': str(bundle_capture)})
+    assert report.read_bytes() == b'probe build report\n' and str(report) in output
     compiler_args = json.loads(bundle_capture.read_text())
     assert compiler_args[compiler_args.index('--native-features') + 1] == 'storage,aram'
     assert (native / 'source/main.c').read_text() == '/* runtime */'
@@ -265,7 +266,6 @@ with tempfile.TemporaryDirectory(prefix="dnd workflow & ") as temp:
         assert (outside / "keep.txt").read_text() == "external"
     assert dol.exists() and elf.exists() and debug_map.exists()
     assert (work / "Pong.dnd-addresses.json").exists()
-    assert report.read_bytes() == b'probe build report\n' and str(report) in output
 
     locked = native / "locked"
     locked.mkdir()
