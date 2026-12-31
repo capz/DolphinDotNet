@@ -86,18 +86,33 @@ def main(fixtures):
     run(system_recording,system_fixture)
 
     run("dotnet", "build", "tools/DolphinDotNet.Compiler", "-c", "Release", "-p:DndBuildNative=false")
-    run("dotnet", "build", "tests/ModelSmoke", "-c", "Release", "-p:DndBuildNative=false")
-    generated = work / "model-smoke.c"
     compiler = ROOT / "tools/DolphinDotNet.Compiler/bin/Release/net8.0/DolphinDotNet.Compiler.dll"
-    run("dotnet", compiler, "--aot", "tests/ModelSmoke/bin/Release/net8.0/ModelSmoke.dll", generated)
-    smoke = work / "model-smoke"
-    # AOT emits shared static inline helpers that this entry point may not use.
-    # Clang diagnoses those even at -O1. Keep the exception confined to generated
-    # code; every runtime and host source still compiles with strict warnings.
-    generated_object = work / "model-smoke-generated.o"
-    run(cc, *flags, "-Wno-unused-function", "-c", generated, "-o", generated_object)
-    run(cc, *flags, generated_object, "tests/model_host.c", "source/text.c", "source/numeric.c",
-        *runtime, "-lm", "-o", smoke)
+
+    def build_smoke(project, name, sources, *defines):
+        run("dotnet", "build", f"tests/{project}", "-c", "Release", "-p:DndBuildNative=false")
+        generated = work / f"{name}.c"
+        run("dotnet", compiler, "--aot", f"tests/{project}/bin/Release/net8.0/{project}.dll", generated)
+        # Clang warns about unused inline helpers in generated code. Keep the
+        # exception local so strict warnings still apply to the host and runtime.
+        generated_object = work / f"{name}-generated.o"
+        run(cc, *flags, *defines, "-Wno-unused-function", "-c", generated, "-o", generated_object)
+        binary = work / name
+        run(cc, *flags, *defines, generated_object, "tests/model_host.c", "source/text.c", "source/numeric.c",
+            *sources, "-lm", "-o", binary)
+        return binary
+
+    # Linking without parsers or ARAM catches any accidental dependency on
+    # source import or residency from the prebuilt package APIs.
+    optional = {"source/model_obj.c", "source/model_source.c", "source/model_ufbx.c",
+                "source/model_graphics.c", "source/model_transform.c", "source/aram.c"}
+    package_sources = [source for source in runtime if source not in optional]
+    package = build_smoke("ModelPackageSmoke", "model-package-smoke", package_sources,
+                          "-DDND_SELECTIVE_RUNTIME", "-DDND_FEATURE_MODELS",
+                          "-DDND_FEATURE_MODEL_FILES", "-DDND_FEATURE_STORAGE")
+    run(package, fixtures)
+    run(package, fixtures, "--gc-stress")
+
+    smoke = build_smoke("ModelSmoke", "model-smoke", runtime)
     run(smoke, fixtures)
     # Smoke mutates cache/stream fixtures; regenerate before the GC-stress run.
     run("dotnet", "run", "--project", "tests/ModelAssetTests", "-c", "Release", "--", fixtures)

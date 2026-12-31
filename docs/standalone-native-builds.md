@@ -60,23 +60,78 @@ The Wii U output never includes GameCube-specific native files. Wii U requests n
 
 Do **not** assume a bundle compiling implies hardware compatibility. Test against Dolphin (GameCube/Wii) and physical hardware. Wii U requires its own wut-native platform/graphics/input/network/storage implementations before general feature support can be claimed.
 
-## Namespace-to-library map
+## GameCube feature selection
 
-The compiler walks reachable AOT methods rather than `using` directives. For each feature below it records the match and native dependency. The existing GameCube runtime links its full verified baseline because its native code is monolithic; removing a library just because a namespace was not directly referenced could create unresolved dependencies.
+Keep one GameCube reference. The compiler traces managed methods from the entry
+point, collects the native operations they call, then adds the native dependencies
+of those operations. Two methods in the same namespace can have very different
+costs. The selection applies to the whole game, including referenced libraries
+and reachable error paths. A branch controlled by runtime data can keep both paths.
 
-| Feature | Declaring type namespace | GameCube / Wii native libraries |
+| Reachable operation | Included | Can stay out |
 |---|---|---|
-| TCP, UDP, DNS, HTTP | `System.Net.*`, `Dolphin.Network.*` | `-lbba -logc` |
-| Storage, streams, files | `System.IO.*`, `Dolphin.Storage.*` | `-lfat -ldvm -liso9660 -logc` |
-| ARAM | `Dolphin.IO.Aram*`, `Dolphin.Aram.*` | `-logc` |
-| Graphics and models | `Dolphin.Graphics.*`, `Dolphin.Models.*` | `-lopengx -logc -lm` |
-| Controller input | `Dolphin.Input.*` | `-logc` |
-| PCM WAV sound | `Dolphin.Audio.*` | `-laesnd -logc` (libogc2 GameCube/Wii) |
-| Other sound APIs | `System.Media.*`, `Dolphin.Sound.*` | Unsupported; generator rejects them |
+| Parse an IP address | Managed address helpers | Networking and TLS |
+| Use a UDP socket | Adapter and socket backend | TLS |
+| Use an HTTP client that can negotiate HTTPS | Networking, TLS and timing | File storage unless used separately |
+| Read a synchronous in-memory stream | Managed stream methods | Filesystem and async service startup |
+| Save through a game-scoped memory card | Card operations and shared mount state | Whole-card manager, FAT and disc libraries |
+| Load a prebuilt model from bytes | Model package and animation code | Filesystems, live importers, ARAM |
+| Load a prebuilt model from a path | Model package and file access | Live importers and ARAM |
+| Play generated PCM | Audio playback | File readers and compressed audio decoders |
 
-Wii U uses **wut** libraries, not any of the above GameCube/Wii link flags. The mapping is a starting point: namespaces alone cannot prove native dependency closure, particularly for reflection, implicit runtime calls and transitive C references.
+All GameCube builds retain the platform entry point, exception screen, controller
+and graphics support, plus the verified EXI and VIDEO corrections. Debug symbols
+also enable telemetry and its network backend. Debugging alone does not request
+automatic adapter setup. Release builds use link-time optimization by default.
+The linker can discard code within a selected module.
 
-The generated Makefile automatically runs `elf2dol` and the existing 32-byte DOL section validator for GameCube/Wii; Wii U instead emits an RPX through `elf2rpl`. Each platform must use its matching SDK and toolchain.
+Read `DEPENDENCIES.txt` for the selected features, the first reason for each
+one, the runtime sources and the library list. After `make`, `Game.dnd-report.txt`
+adds the padded DOL file size, loaded text and data, BSS, managed heap and the
+largest sized ELF symbols. Static MEM1 counts overlaps once and excludes the DOL
+header. The managed heap is already in BSS. Runtime allocations such as framebuffers
+and worker stacks still need additional memory.
+
+### Native extensions
+
+The compiler cannot inspect calls made inside your own C code. Add the required
+features to the managed selection when generating the bundle, then place your
+additional C sources and local headers in `source/` before running Make.
+
+```sh
+dotnet run --project tools/DolphinDotNet.Compiler -- --bundle MyGame.dll out/MyGame --native-features aram,audio-files
+```
+
+Use distinct filenames that do not overlap SDK modules. New projects can also
+[declare their native files in MSBuild](nuget-sdk.md#selecting-native-features).
+The available feature names are grouped below. Dependencies are added automatically.
+
+| Group | Feature names |
+|---|---|
+| Platform | `core`, `diagnostics`, `graphics`, `input`, `raw-gx`, `hardware`, `timing`, `firmware`, `aram` |
+| Audio | `audio`, `audio-codecs`, `audio-files`, `ipl-audio` |
+| Models | `transform`, `models`, `model-files`, `model-draw`, `model-residency`, `model-import` |
+| Devices and executables | `card`, `card-manager`, `storage`, `dol`, `dol-files`, `launch` |
+| Network and utilities | `network`, `tls`, `entropy`, `asset-reports` |
+
+For extensions that depend on the old source layout, `--native-features full`
+restores the full native source set and legacy library defaults. Specify extra
+requirements such as `full,tls,entropy` if native code alone uses those facilities.
+Use `--debug-symbols` for debug instrumentation. Unknown feature names fail the build.
+Feature selection is specific to GameCube. Wii and Wii U retain their existing
+experimental build paths.
+
+### Adding a native binding to the SDK
+
+Check the operation's mapping in `NativeStorageBindings.Feature`. Declare any
+new C sources and dependencies in `GameCubeFeatures`. A native call between
+modules needs either a dependency or a guard that disables the call when its
+target is absent. The generated Makefile defines `DND_SELECTIVE_RUNTIME` and
+`DND_FEATURE_*` for selected modules. Keep defaults for standalone host builds
+in `include/dnd_runtime_features.h`. The existing `DND_GAMECUBE_STORAGE` flag
+identifies the platform backend even in games that never access storage.
+Exercise both inclusion and omission in `tests/native_features.py`, then link
+with `DND_LTO=0` to catch references that optimization might hide.
 
 ## API compatibility hierarchy
 

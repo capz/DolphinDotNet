@@ -2,6 +2,7 @@
  * No managed pointer survives a call. One bounded 8 KiB transfer is active. */
 #include "dnd_card_manager.h"
 #include "dnd_storage.h"
+#include "dnd_runtime_features.h"
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
@@ -70,7 +71,10 @@ int dnd_cmgr_refresh(int token){
     s->count=count;s->valid=true;return 0;
 }
 int dnd_cmgr_open(int slot){
-    if(slot<0||slot>1||sessions[slot].token||dnd_storage_is_mounted(slot+4))return OCCUPIED;
+    if(slot<0||slot>1||sessions[slot].token)return OCCUPIED;
+#ifdef DND_FEATURE_CARD
+    if(dnd_storage_is_mounted(slot+4))return OCCUPIED;
+#endif
     CARD_Init(NULL,NULL);void *work=card_memalign(32,CARD_WORKAREA);if(!work)return -2001;
     int token=next_token();if(token<0){free(work);return token;}
     struct Session *s=&sessions[slot];memset(s,0,sizeof(*s));s->work=work;s->token=token;

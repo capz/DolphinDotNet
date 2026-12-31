@@ -32,7 +32,7 @@ internal static class ValueCBackend
         foreach(var iface in graph.Types.Where(model.Types.ContainsKey).OrderBy(x=>x))b.AppendLine($"extern const DndType dnd_type_{Id(iface)};");
         foreach(var tn in graph.Types.OrderBy(x=>x))
         {
-            var slots=VirtualSlots(tn,model,compiledKeys);
+            var slots=VirtualSlots(tn,model);
             if(slots.Count>0)b.AppendLine($"static const DndManagedMethod dnd_vtable_{Id(tn)}[] = {{ {string.Join(", ",slots.Select(s=>compiledKeys.Contains(s.Key)?WrapperSymbol(s.Key):"NULL"))} }};");
         }
         foreach(var tn in graph.Types.OrderBy(x=>x))
@@ -42,7 +42,7 @@ internal static class ValueCBackend
             if(refs.Length>0)b.AppendLine($"static const uint32_t dnd_refs_{Id(tn)}[] = {{ {string.Join(", ",refs.Select(r=>$"sizeof(DndObject)+{BasePayloadSize(tn,model)}u+{r}u"))} }};");
             var parent=t.BaseType!=null&&graph.Types.Contains(t.BaseType)&&model.Types.ContainsKey(t.BaseType)?$"&dnd_type_{Id(t.BaseType)}":"&DND_TYPE_OBJECT";
             var totalSize=TotalInstanceSize(tn,model);
-            var slots=VirtualSlots(tn,model,compiledKeys);
+            var slots=VirtualSlots(tn,model);
             var interfaces=InterfaceClosure(tn,model).Where(i=>graph.Types.Contains(i)&&model.Types.ContainsKey(i)).ToArray();
             if(interfaces.Length>0)b.AppendLine($"static const DndType *const dnd_interfaces_{Id(tn)}[] = {{ {string.Join(", ",interfaces.Select(i=>$"&dnd_type_{Id(i)}"))} }};");
             var interfaceMaps=new List<string>();
@@ -722,10 +722,12 @@ internal static class ValueCBackend
     private static MethodModel? TypeInitializer(string type,CompilationModel model)=>model.Methods.Values.FirstOrDefault(m=>m.Key.TypeName==type&&m.Key.Name==".cctor");
     private static bool HasTypeInitializer(string type,CompilationModel model)=>TypeInitializer(type,model) is not null;
     private static string EnsureSymbol(string type)=>"dnd_ensure_"+Id(type);
-    private static IReadOnlyList<MethodModel> VirtualSlots(string type,CompilationModel model,HashSet<MethodKey> compiled)
+    // The full metadata layout determines slot indices. Only the emitted
+    // pointers depend on reachability, with NULL for unreferenced bodies.
+    private static IReadOnlyList<MethodModel> VirtualSlots(string type,CompilationModel model)
     {
         var result=new List<MethodModel>();
-        if(model.Types.TryGetValue(type,out var tm)&&tm.BaseType is { } parent&&model.Types.ContainsKey(parent))result.AddRange(VirtualSlots(parent,model,compiled));
+        if(model.Types.TryGetValue(type,out var tm)&&tm.BaseType is { } parent&&model.Types.ContainsKey(parent))result.AddRange(VirtualSlots(parent,model));
         foreach(var method in model.Methods.Values.Where(m=>m.Key.TypeName==type&&m.IsVirtual).OrderBy(m=>m.Handle.GetHashCode()))
         {
             var slot=result.FindIndex(x=>MethodSignatureIdentity.Matches(x,method,model));
@@ -770,7 +772,7 @@ internal static class ValueCBackend
     }
     private static int VirtualSlot(MethodKey target,CompilationModel model)
     {
-        var compiled=model.Methods.Keys.ToHashSet();var slots=VirtualSlots(target.TypeName,model,compiled);
+        var slots=VirtualSlots(target.TypeName,model);
         var slot=slots.ToList().FindIndex(x=>x.Key.Name==target.Name&&x.Key.Signature==target.Signature);
         if(slot<0)throw new NotSupportedException($"No virtual slot for {target}.");return slot;
     }

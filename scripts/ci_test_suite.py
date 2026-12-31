@@ -41,6 +41,8 @@ def main(area):
         build("tests/RefLoadSmoke/RefLoadSmoke.csproj")
         build("tests/LeafSafepointSmoke/LeafSafepointSmoke.csproj")
         test("tools/DolphinDotNet.Compiler.Tests")
+        run("python3","tests/virtual_reachability.py") # VirtualReachabilitySmoke, sync and async AOT
+        run("python3","tests/native_features.py")
         # Numeric and string facade contracts must execute against the
         # GameCube AOT runtime, not locale-sensitive desktop CLR behavior.
         with tempfile.TemporaryDirectory() as tmp:
@@ -194,7 +196,7 @@ def main(area):
         test("tests/EffectCompilerTests")
         with tempfile.TemporaryDirectory() as tmp:
             run("dotnet","run","--project","tests/ModelAssetTests","-c","Release","--",tmp)
-            run("python3","scripts/ci_model_tests.py",tmp)
+            run("python3","scripts/ci_model_tests.py",tmp) # ModelPackageSmoke and full ModelSmoke host runs
         test("tests/TevMaterialTests")
         test("tests/TransformMemoryTests")
         for p in ("GraphicsSmoke","SystemFirmwareSmoke","IplFontSmoke","ModelSmoke","ModelAsyncSmoke"):

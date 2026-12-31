@@ -40,10 +40,23 @@ foreach (var dependency in new[] { "scripts/verify_video_source.py", "vendor/lib
         throw new Exception("GameCube bundle is missing the mandatory VIDEO correction: " + dependency);
 if(!normalMake.Contains("DND_LTO ?= 1",StringComparison.Ordinal))
     throw new Exception("GameCube release optimization is not enabled.");
-if (!File.Exists(Path.Combine(normalBundle, "source/verified_copy.c")) ||
-    !File.Exists(Path.Combine(normalBundle, "include/dnd_verified_copy.h")))
-    throw new InvalidOperationException("Storage bundles must include the file optimizer's SHA-256 / verified-copy implementation.");
-Run("python3",$"\"{Path.Combine(root,"tests/native_optimization_build.py")}\" \"{Path.Combine(normalBundle,"Makefile")}\"");
+foreach (var unused in new[] { "source/verified_copy.c", "source/aram.c", "source/storage.c", "source/network.c",
+    "source/model_ufbx.c", "source/audio.c", "source/dol.c", "scripts/build_entropy.py", "scripts/build_tls.py",
+    "source/jitterentropy/LICENSE", "include/dnd_ufbx_impl.h", "scripts/build_fat_overlay.py" })
+    if (File.Exists(Path.Combine(normalBundle, unused))) throw new Exception($"Unexpected HelloGameCube dependency: {unused}");
+if (!normalMake.Contains("LIBS := -logc -lm") || !normalMake.Contains("-DDND_SELECTIVE_RUNTIME") ||
+    normalMake.Contains("FAT_OVERLAY") || normalMake.Contains("-DDND_FEATURE_NETWORK"))
+    throw new Exception("Offline HelloGameCube should only need platform and math libraries.");
+
+// Exercise native-only dependencies, including the FAT archive rebuild rules.
+var storageBundle = Path.Combine(tempDirectory, "storage-bundle");
+Run("dotnet", $"run --project \"{compiler}\" -- --bundle \"{dll}\" \"{storageBundle}\" --native-features storage");
+if (!File.Exists(Path.Combine(storageBundle, "source/verified_copy.c")) ||
+    !File.Exists(Path.Combine(storageBundle, "include/dnd_verified_copy.h")) ||
+    !File.ReadAllText(Path.Combine(storageBundle, "DEPENDENCIES.txt")).Contains("storage <- --native-features"))
+    throw new InvalidOperationException("Storage bundles must include the file optimizer's verified-copy implementation.");
+Run("python3",$"\"{Path.Combine(root,"tests/native_optimization_build.py")}\" \"{Path.Combine(storageBundle,"Makefile")}\"");
+RunFailure("dotnet", $"run --project \"{compiler}\" -- --bundle \"{dll}\" \"{storageBundle}\" --native-features unrecognized");
 foreach (var dependency in new[] { "s2d.c", "d2fixed.c", "LICENSE-Boost" })
     if (!File.Exists(Path.Combine(normalBundle, "include", "ryu", dependency)))
         throw new Exception("Standalone bundle is missing numeric dependency: " + dependency);

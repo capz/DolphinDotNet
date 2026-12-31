@@ -123,6 +123,32 @@ assembly graph. See their tool READMEs for conversion commands/dependencies.
 Dependency packages without PDBs compile in Debug but have no source/locals
 mapping; supplied symbols are validated and entry-project symbols are required.
 
+### Selecting native features
+
+GameCube builds automatically select native modules from reachable operations.
+Existing managed games keep the same SDK and GameCube references. Build in Release
+and open `bin/Release/net8.0/MyGame.dnd-report.txt` beside the DOL to see why
+modules were selected, their source files, and the final DOL and BSS sizes.
+
+For custom C extensions, declare any native dependencies that managed code does
+not call directly. The following example adds ARAM and file-backed audio.
+
+```xml
+<PropertyGroup>
+  <DndNativeFeatures>aram,audio-files</DndNativeFeatures>
+</PropertyGroup>
+<ItemGroup>
+  <DndNativeSource Include="native/mixer.c;native/mixer.h" />
+</ItemGroup>
+```
+
+Files are copied into a single generated source directory. C filenames receive
+a `dnd_extension_` prefix. Use unique basenames containing only ASCII letters,
+digits, periods, underscores and hyphens. Keep local header includes relative to
+the copied files. Use `<DndNativeFeatures>full</DndNativeFeatures>` to retain the
+legacy native layout during migration. See [GameCube feature selection](standalone-native-builds.md#gamecube-feature-selection)
+for the feature names, automatic dependencies and report details.
+
 ### Managed heap budget
 
 Set `<DndManagedHeapBytes>1048576</DndManagedHeapBytes>` to override the native

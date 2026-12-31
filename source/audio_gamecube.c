@@ -1,5 +1,6 @@
 #include "dnd_audio.h"
 #include "dnd_audio_codec.h"
+#include "dnd_runtime_features.h"
 #include <aesndlib.h>
 #include <gccore.h>
 #include <malloc.h>
@@ -10,9 +11,11 @@ typedef struct {
   AESNDPB *pb;
   volatile int stopped;
   unsigned rate;
+#ifdef DND_FEATURE_AUDIO_CODECS
   DndAudioDecoder decoder;
   uint8_t *decoded;
   unsigned channels, draining;
+#endif
 } BackendVoice;
 static BackendVoice slots[32];
 static int ready;
@@ -24,6 +27,7 @@ static void voice_callback(AESNDPB *pb, u32 state) {
     return;
   if (state == VOICE_STATE_STOPPED)
     v->stopped = 1;
+#ifdef DND_FEATURE_AUDIO_CODECS
   if (state == VOICE_STATE_STREAM && v->decoded) {
     unsigned frames =
         dnd_audio_decode(&v->decoder, v->decoded, 576 / v->channels);
@@ -40,6 +44,7 @@ static void voice_callback(AESNDPB *pb, u32 state) {
     DCFlushRange(v->decoded, (bytes + 31u) & ~31u);
     AESND_SetVoiceBuffer(pb, v->decoded, bytes);
   }
+#endif
 }
 void dnd_audio_backend_init(void) {
   if (ready)
@@ -57,7 +62,9 @@ void dnd_audio_backend_stop(unsigned slot) {
     AESND_RegisterVoiceCallback(v->pb, NULL);
     AESND_FreeVoice(v->pb);
   }
+#ifdef DND_FEATURE_AUDIO_CODECS
   free(v->decoded);
+#endif
   memset(v, 0, sizeof(*v));
 }
 int dnd_audio_backend_play(unsigned slot, const void *data, unsigned size,
@@ -79,6 +86,7 @@ int dnd_audio_backend_play(unsigned slot, const void *data, unsigned size,
   AESND_SetVoiceVolume(pb, level, level);
   return 1;
 }
+#ifdef DND_FEATURE_AUDIO_CODECS
 int dnd_audio_backend_play_encoded(unsigned slot, const DndAudioSource *source,
                                    bool loop, unsigned loop_start,
                                    unsigned loop_end, float volume,
@@ -120,6 +128,7 @@ int dnd_audio_backend_play_encoded(unsigned slot, const DndAudioSource *source,
   AESND_SetVoiceStop(pb, false);
   return 1;
 }
+#endif
 int dnd_audio_backend_playing(unsigned slot) {
   return slot < 32 && slots[slot].pb && !slots[slot].stopped;
 }

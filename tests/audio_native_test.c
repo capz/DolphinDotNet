@@ -1,6 +1,7 @@
 /* Standalone host test: deterministic storage and DSP fake. */
 #include "dnd_audio.h"
 #include "dnd_audio_codec.h"
+#include "dnd_runtime_features.h"
 #include "dnd_storage.h"
 #include <assert.h>
 #include <math.h>
@@ -9,16 +10,20 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "audio_test_eh.inc"
+#ifdef DND_FEATURE_AUDIO_CODECS
 int dnd_audio_backend_play_encoded(unsigned slot,const DndAudioSource*s,bool loop,unsigned start,unsigned end,float volume,float pitch){(void)slot;(void)s;(void)loop;(void)start;(void)end;(void)volume;(void)pitch;assert(0);return 0;}
-static uint8_t file_data[256];
-static unsigned file_size, cursor;
-static int open_file, closed, initialized, shutdowns, stopped;
+#endif
+static int initialized, shutdowns, stopped;
 static int active[32], play_count;
 static unsigned last_format, last_rate, last_size;
 static int last_loop;
 static float last_volume,last_pitch;
 static uint8_t first_sample[4];
+#ifdef DND_FEATURE_AUDIO_FILES
+#include "audio_test_eh.inc"
+static uint8_t file_data[256];
+static unsigned file_size, cursor;
+static int open_file, closed;
 static void u16(unsigned off,unsigned value) {file_data[off]=(uint8_t)value;file_data[off+1]=(uint8_t)(value>>8);}
 static void u32(unsigned off,unsigned value) {for(unsigned i=0;i<4;i++)file_data[off+i]=(uint8_t)(value>>(8*i));}
 static void valid_wav(void) {
@@ -48,6 +53,7 @@ int64_t dnd_fs_seek(int handle,int64_t offset,int origin) {
     cursor=(unsigned)offset;return offset;
 }
 void dnd_fs_close(int handle){assert(handle==11);closed++;}
+#endif
 uint32_t dnd_array_length(DndArray *array){return array->length;}
 uint64_t dnd_array_load_scalar(DndArray *array,uint32_t index,uint32_t size,bool signed_value){
     (void)signed_value;
@@ -69,8 +75,9 @@ void dnd_audio_backend_control(unsigned slot,int kind,float value,unsigned rate)
     if(kind==0)last_volume=value;else last_pitch=value;
 }
 int main(void) {
-    valid_wav();
     assert(dnd_audio_init()==1 && dnd_audio_init()==1 && initialized==1);
+#ifdef DND_FEATURE_AUDIO_FILES
+    valid_wav();
     int clip=dnd_audio_begin((DndString *)1);
     assert(clip>0 && dnd_audio_stat(clip,0)==0);
     assert(dnd_audio_step(clip)==0);
@@ -121,7 +128,8 @@ int main(void) {
     assert(!dnd_audio_begin_source((DndString *)1,(DndString *)2,0,0,1024) && closed==1);
     valid_wav();u16(20,3);
     assert(!dnd_audio_begin_source((DndString *)1,NULL,13,0,1024) && closed==1);
-    /* New PCM8 factory must copy the managed array before returning. */
+#endif
+    /* The PCM8 factory must copy the managed array before returning. */
     DndArray *samples=(DndArray *)malloc(sizeof(DndArray)+64);
     assert(samples!=NULL);
     memset(samples,0,sizeof(DndArray)+64);
@@ -130,6 +138,11 @@ int main(void) {
     int pcm=dnd_audio_create_pcm8(samples,22050);
     assert(pcm>0 && dnd_audio_stat(pcm,0)==1 &&
            dnd_audio_stat(pcm,1)==64 && dnd_audio_stat(pcm,2)==22050);
+    assert(dnd_audio_step(pcm)==1 && dnd_audio_stat(pcm,3)==1 &&
+           dnd_audio_stat(pcm,4)==64 && dnd_audio_stat(pcm,5)==0 &&
+           dnd_audio_stat(pcm,6)==0 && dnd_audio_stat(pcm,7)==64 &&
+           dnd_audio_stat(pcm,8)==64 && dnd_audio_stat(pcm,9)==0 &&
+           dnd_audio_stat(pcm,10)==0 && !dnd_audio_play_range(pcm,0,1,1,1));
     int pcm_voice=dnd_audio_play(pcm,0,0.75f,1.f);
     assert(pcm_voice>0 && last_format==4 && last_rate==22050 &&
            last_size==64 && first_sample[0]==0 && first_sample[3]==3);

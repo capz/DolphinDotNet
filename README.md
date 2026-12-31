@@ -174,6 +174,11 @@ and a Makefile. It produces `Game.dol` in the bundle directory; load it in Dolph
 or on a GameCube. Replace the assembly and output paths to compile your own game.
 The compiler resolves referenced DolphinDotNet assemblies beside the input DLL.
 
+GameCube builds [select native features](docs/standalone-native-builds.md#gamecube-feature-selection)
+automatically. Read `Game.dnd-report.txt` beside the DOL to see why each feature
+was retained and how much static memory the game occupies.
+MSBuild uses the game assembly name in place of `Game`.
+
 To emit C without packaging the native build:
 
 ```sh

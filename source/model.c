@@ -1,5 +1,6 @@
 #include "dnd_draw.h"
 #include "dnd_model_internal.h"
+#include "dnd_runtime_features.h"
 #include "dnd_storage.h"
 #include "dnd_aram.h"
 #include "dnd_verified_copy.h"
@@ -154,8 +155,10 @@ void dnd_model_release(DndModel *m) {
   for (int i = 0; i < DND_MODEL_SLOTS; i++)
     if (dnd_models[i] == m)
       dnd_models[i] = NULL;
+#ifdef DND_FEATURE_MODEL_FILES
   int file = m->file;
   m->file = 0;
+#endif
   drop_textures(m);
   dnd_model_free(m->package, &m->bytes);
   dnd_model_free(m->staged, &m->bytes);
@@ -167,8 +170,10 @@ void dnd_model_release(DndModel *m) {
   dnd_model_free(m->clip, &m->bytes);
   dnd_model_free(m->authored, &m->bytes);
   free(m);
+#ifdef DND_FEATURE_MODEL_FILES
   if (file)
     dnd_fs_close(file);
+#endif
 }
 int dnd_model_dispose(int token) {
   DndModel *m = dnd_model_find(token, true);
@@ -513,6 +518,7 @@ int dnd_model_begin_bytes(DndArray *data, int budget) {
     return 0;
   return dnd_model_begin_data(data->data, data->length, budget);
 }
+#ifdef DND_FEATURE_MODEL_FILES
 int dnd_model_begin(DndString *path, int budget) {
   if (budget < 1024 || budget > (int)DND_MODEL_LIMIT || next_token == INT_MAX)
     return 0;
@@ -574,6 +580,7 @@ int dnd_model_step(int token) {
   m->ready = true;
   return 1;
 }
+#endif
 int dnd_model_stat(int token, int kind) {
   DndModel *m = dnd_model_find(token, false);
   if (!m)
@@ -694,4 +701,6 @@ int dnd_model_live_handles(void) {
       n++;
   return n;
 }
+#ifdef DND_FEATURE_MODEL_RESIDENCY
 #include "model_residency.inc"
+#endif

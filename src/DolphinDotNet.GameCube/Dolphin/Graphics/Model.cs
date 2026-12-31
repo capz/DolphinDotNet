@@ -55,7 +55,7 @@ public sealed class Model : IDisposable
     public bool ReleaseAramBacking()
     {
         Check();if(busy||!IsResident)throw new InvalidOperationException("Prepare the model and finish its transition before releasing its backing.");
-        if(cold==null)return false;cold.Dispose();cold=null;return true;
+        return ReleaseBacking();
     }
     internal Model(int token)
     {
@@ -69,7 +69,7 @@ public sealed class Model : IDisposable
     public static Task<Model> LoadAsync(string path,CancellationToken cancellationToken=default,int nativeBudgetBytes=8*1024*1024)
     {
         if(path==null)throw new ArgumentNullException("path");if(nativeBudgetBytes<1024||nativeBudgetBytes>16*1024*1024)throw new ArgumentOutOfRangeException("nativeBudgetBytes");
-        var work=new LoadWork(path,nativeBudgetBytes,cancellationToken);
+        var work=new PackageLoadWork(path,nativeBudgetBytes,cancellationToken);
         Task.Run(work.Step);return work.Completion.Task;
     }
     /// <summary>Import a static Wavefront OBJ directly on GameCube from a mounted
@@ -80,8 +80,9 @@ public sealed class Model : IDisposable
     {
         if(path==null)throw new ArgumentNullException("path");
         if(nativeBudgetBytes<1024||nativeBudgetBytes>16*1024*1024)throw new ArgumentOutOfRangeException("nativeBudgetBytes");
-        var work=new LoadWork(path,nativeBudgetBytes,cancellationToken,1,allowMaterialApproximation);
-        Task.Run(work.Step);return work.Completion.Task;
+        return Task.Run(()=>FinishImport(
+            NativeModel.ModelBeginScene(path,0,60,nativeBudgetBytes,allowMaterialApproximation?1:0),
+            cancellationToken),cancellationToken);
     }
     /// <summary>Import binary or ASCII FBX directly on GameCube. Native-budget
     /// allocations cover parsing, embedded/external images, linear skinning and
@@ -91,8 +92,9 @@ public sealed class Model : IDisposable
         if(path==null)throw new ArgumentNullException("path");
         if(nativeBudgetBytes<1024||nativeBudgetBytes>16*1024*1024)throw new ArgumentOutOfRangeException("nativeBudgetBytes");
         if(!(animationSampleRate>=1&&animationSampleRate<=240))throw new ArgumentOutOfRangeException("animationSampleRate");
-        var work=new LoadWork(path,nativeBudgetBytes,cancellationToken,4,allowMaterialApproximation,fps:animationSampleRate);
-        Task.Run(work.Step);return work.Completion.Task;
+        return Task.Run(()=>FinishImport(
+            NativeModel.ModelBeginScene(path,1,animationSampleRate,nativeBudgetBytes,allowMaterialApproximation?1:0),
+            cancellationToken),cancellationToken);
     }
     /// <summary>Import a bounded GLB v2 with embedded BIN and PNG/JPEG images on
     /// GameCube. Supports core triangle geometry, TRS animation and four-weight
@@ -102,8 +104,9 @@ public sealed class Model : IDisposable
     {
         if(path==null)throw new ArgumentNullException("path");
         if(nativeBudgetBytes<1024||nativeBudgetBytes>16*1024*1024)throw new ArgumentOutOfRangeException("nativeBudgetBytes");
-        var work=new LoadWork(path,nativeBudgetBytes,cancellationToken,2,allowMaterialApproximation);
-        Task.Run(work.Step);return work.Completion.Task;
+        return Task.Run(()=>FinishImport(
+            NativeModel.ModelBeginGlb(path,nativeBudgetBytes,allowMaterialApproximation?1:0),
+            cancellationToken),cancellationToken);
     }
     /// <summary>Import GameCube GJ geometry, optional GVM/GVR textures and one
     /// linear NMDM motion natively. The clip is named "Motion". Original files
@@ -115,8 +118,9 @@ public sealed class Model : IDisposable
         if(nativeBudgetBytes<1024||nativeBudgetBytes>16*1024*1024)throw new ArgumentOutOfRangeException("nativeBudgetBytes");
         if(eulerKeyBytes!=8&&eulerKeyBytes!=16)throw new ArgumentOutOfRangeException("eulerKeyBytes");
         if(motionPath!=null&&!(motionFramesPerSecond>0&&motionFramesPerSecond<=240))throw new ArgumentOutOfRangeException("motionFramesPerSecond");
-        var work=new LoadWork(path,nativeBudgetBytes,cancellationToken,3,false,textureArchivePath,motionPath,motionFramesPerSecond,eulerKeyBytes);
-        Task.Run(work.Step);return work.Completion.Task;
+        return Task.Run(()=>FinishImport(
+            NativeModel.ModelBeginPso(path,textureArchivePath,motionPath,motionFramesPerSecond,eulerKeyBytes,nativeBudgetBytes),
+            cancellationToken),cancellationToken);
     }
     /// <summary>Load F-Zero GX GMA/GCMF with optional AV TPL on the background
     /// executor. Supports LZSS and U8/ARC; append #relative/member.gma to select
@@ -127,8 +131,10 @@ public sealed class Model : IDisposable
         if(path==null)throw new ArgumentNullException("path");
         if(modelIndex < -1)throw new ArgumentOutOfRangeException("modelIndex");
         if(nativeBudgetBytes<1024||nativeBudgetBytes>16*1024*1024)throw new ArgumentOutOfRangeException("nativeBudgetBytes");
-        var work=new LoadWork(path,nativeBudgetBytes,cancellationToken,5,allowMaterialApproximation,textureArchivePath,selection:modelIndex,staticSnapshot:loadDeformedMeshesAsStatic);
-        Task.Run(work.Step);return work.Completion.Task;
+        return Task.Run(()=>FinishImport(
+            NativeModel.ModelBeginFzero(path,textureArchivePath,modelIndex,nativeBudgetBytes,
+                (allowMaterialApproximation?1:0)|(loadDeformedMeshesAsStatic?2:0)),
+            cancellationToken),cancellationToken);
     }
     /// <summary>Load original J3D1 BMD1 or Super Mario Sunshine J3D2 BMD3/BDL4 models and embedded BTI
     /// textures on the background executor. Optional BCK/BCA skeletal animation
@@ -141,8 +147,9 @@ public sealed class Model : IDisposable
         if(path==null)throw new ArgumentNullException("path");
         if(nativeBudgetBytes<1024||nativeBudgetBytes>16*1024*1024)throw new ArgumentOutOfRangeException("nativeBudgetBytes");
         if(!(animationFramesPerSecond>=1&&animationFramesPerSecond<=240))throw new ArgumentOutOfRangeException("animationFramesPerSecond");
-        var work=new LoadWork(path,nativeBudgetBytes,cancellationToken,6,allowMaterialApproximation,motion:animationPath,fps:animationFramesPerSecond);
-        Task.Run(work.Step);return work.Completion.Task;
+        return Task.Run(()=>FinishImport(
+            NativeModel.ModelBeginFormat(path,null,animationPath,animationFramesPerSecond,6,nativeBudgetBytes,allowMaterialApproximation?1:0),
+            cancellationToken),cancellationToken);
     }
     /// <summary>Import an owned snapshot of a bounded J3D buffer on the background
     /// executor, without temporary files. Original J3D1/MAT1 retains its authored
@@ -168,8 +175,9 @@ public sealed class Model : IDisposable
         if(textureArchivePath==null)throw new ArgumentNullException("textureArchivePath");
         if(nativeBudgetBytes<1024||nativeBudgetBytes>16*1024*1024)throw new ArgumentOutOfRangeException("nativeBudgetBytes");
         if(!(animationFramesPerSecond>=1&&animationFramesPerSecond<=240))throw new ArgumentOutOfRangeException("animationFramesPerSecond");
-        var work=new LoadWork(path,nativeBudgetBytes,cancellationToken,7,allowMaterialApproximation,textureArchivePath,animationPath,animationFramesPerSecond);
-        Task.Run(work.Step);return work.Completion.Task;
+        return Task.Run(()=>FinishImport(
+            NativeModel.ModelBeginFormat(path,textureArchivePath,animationPath,animationFramesPerSecond,7,nativeBudgetBytes,allowMaterialApproximation?1:0),
+            cancellationToken),cancellationToken);
     }
     /// <summary>Load a RenderWare DFF clump, optional GameCube TXD and standard
     /// uncompressed ANM skeleton motion on the background executor. Supports
@@ -181,8 +189,10 @@ public sealed class Model : IDisposable
     {
         if(path==null)throw new ArgumentNullException("path");
         if(nativeBudgetBytes<1024||nativeBudgetBytes>16*1024*1024)throw new ArgumentOutOfRangeException("nativeBudgetBytes");
-        var work=new LoadWork(path,nativeBudgetBytes,cancellationToken,8,allowMaterialApproximation,textureDictionaryPath,animationPath,60,staticSnapshot:nativeVertexMatrixIndices);
-        Task.Run(work.Step);return work.Completion.Task;
+        return Task.Run(()=>FinishImport(
+            NativeModel.ModelBeginFormat(path,textureDictionaryPath,animationPath,60,8,nativeBudgetBytes,
+                (allowMaterialApproximation?1:0)|(nativeVertexMatrixIndices?2:0)),
+            cancellationToken),cancellationToken);
     }
     /// <summary>Load a Melee HSD DAT/USD joint root, embedded textures and optional
     /// skeletal AnimJoint or figatree animation in the background. #symbol selects
@@ -194,8 +204,9 @@ public sealed class Model : IDisposable
         if(path==null)throw new ArgumentNullException("path");
         if(nativeBudgetBytes<1024||nativeBudgetBytes>16*1024*1024)throw new ArgumentOutOfRangeException("nativeBudgetBytes");
         if(!(animationFramesPerSecond>=1&&animationFramesPerSecond<=240))throw new ArgumentOutOfRangeException("animationFramesPerSecond");
-        var work=new LoadWork(path,nativeBudgetBytes,cancellationToken,9,allowMaterialApproximation,motion:animationPath,fps:animationFramesPerSecond);
-        Task.Run(work.Step);return work.Completion.Task;
+        return Task.Run(()=>FinishImport(
+            NativeModel.ModelBeginFormat(path,null,animationPath,animationFramesPerSecond,9,nativeBudgetBytes,allowMaterialApproximation?1:0),
+            cancellationToken),cancellationToken);
     }
     /// <summary>Load verified Episode III GC GJ/NJCM and pointer-rooted model REL
     /// data, optional GVM/GVR textures, PRS/BML and linear NMDM/REL skeletal motion.
@@ -208,8 +219,9 @@ public sealed class Model : IDisposable
         if(nativeBudgetBytes<1024||nativeBudgetBytes>16*1024*1024)throw new ArgumentOutOfRangeException("nativeBudgetBytes");
         if(!(motionFramesPerSecond>=1&&motionFramesPerSecond<=240))throw new ArgumentOutOfRangeException("motionFramesPerSecond");
         if(eulerKeyBytes!=8&&eulerKeyBytes!=16)throw new ArgumentOutOfRangeException("eulerKeyBytes");
-        var work=new LoadWork(path,nativeBudgetBytes,cancellationToken,10,allowMaterialApproximation,textureArchivePath,motionPath,motionFramesPerSecond,eulerKeyBytes);
-        Task.Run(work.Step);return work.Completion.Task;
+        return Task.Run(()=>FinishImport(
+            NativeModel.ModelBeginPsoEpisode3(path,textureArchivePath,motionPath,motionFramesPerSecond,eulerKeyBytes,nativeBudgetBytes,allowMaterialApproximation?1:0),
+            cancellationToken),cancellationToken);
     }
     /// <summary>Validate and load an in-memory prebuilt DNMD model, without
     /// creating any temporary files. A native owned copy is made.</summary>
@@ -253,17 +265,76 @@ public sealed class Model : IDisposable
     }
     internal void Check(){if(disposed)throw new ObjectDisposedException("Model");}
     internal void CheckInstanceUse(){if(busy)throw new InvalidOperationException("Model residency transition is active.");}
-    public void Dispose(){if(disposed)return;if(busy){disposed=true;return;}if(NativeModel.ModelDispose(Token)<0)throw new InvalidOperationException("End the render frame before disposing models.");disposed=true;if(cold!=null){cold.Dispose();cold=null;}}
-    private void EndWork(){busy=false;residency=null;if(disposed){NativeModel.ModelDispose(Token);if(cold!=null){cold.Dispose();cold=null;}}}
-    private sealed class LoadWork
+    public void Dispose(){if(disposed)return;if(busy){disposed=true;return;}if(NativeModel.ModelDispose(Token)<0)throw new InvalidOperationException("End the render frame before disposing models.");disposed=true;ReleaseBacking();}
+    private void EndWork(){busy=false;residency=null;if(disposed){NativeModel.ModelDispose(Token);ReleaseBacking();}}
+    private bool ReleaseBacking()
     {
-        private readonly string path;private readonly int budget,format;private readonly CancellationToken cancellation;private readonly bool approximate;private int token;
-        private readonly string? textures,motion;private readonly float fps;private readonly int eulerKeyBytes,selection;private readonly bool staticSnapshot;
+        // Dispatch through IDisposable so the concrete ARAM backend is only
+        // reachable when the game actually allocates backing storage.
+        IDisposable? backing=cold;
+        if(backing==null)return false;
+        backing.Dispose();
+        cold=null;
+        return true;
+    }
+    // Keep each native call in its public loader so the AOT graph can omit
+    // unrelated entry points. Task.Run checks cancellation before parsing.
+    // Check again before publishing the model.
+    private static Model FinishImport(int token,CancellationToken cancellation)
+    {
+        if(token==0)throw new global::System.IO.IOException("Model input, native budget or handle limit is invalid.");
+        try
+        {
+            cancellation.ThrowIfCancellationRequested();
+            return new Model(token);
+        }
+        catch{NativeModel.ModelDispose(token);throw;}
+    }
+
+    // Only prebuilt DNMD packages require incremental reads. Keep this worker
+    // independent of source importers, including their native parsers.
+    private sealed class PackageLoadWork
+    {
+        private readonly string path;
+        private readonly int budget;
+        private readonly CancellationToken cancellation;
+        private int token;
         internal readonly TaskCompletionSource<Model> Completion=new TaskCompletionSource<Model>();
-        internal LoadWork(string path,int budget,CancellationToken cancellation,int format=0,bool approximate=false,string? textures=null,string? motion=null,float fps=0,int eulerKeyBytes=16,int selection=-1,bool staticSnapshot=false){this.path=path;this.budget=budget;this.cancellation=cancellation;this.format=format;this.approximate=approximate;this.textures=textures;this.motion=motion;this.fps=fps;this.eulerKeyBytes=eulerKeyBytes;this.selection=selection;this.staticSnapshot=staticSnapshot;}
-        internal void Step(){try{cancellation.ThrowIfCancellationRequested();if(token==0){token=format==10?NativeModel.ModelBeginPsoEpisode3(path,textures,motion,fps,eulerKeyBytes,budget,approximate?1:0):format>=6&&format<=9?NativeModel.ModelBeginFormat(path,textures,motion,fps,format,budget,(approximate?1:0)|(format==8&&staticSnapshot?2:0)):format==5?NativeModel.ModelBeginFzero(path,textures,selection,budget,(approximate?1:0)|(staticSnapshot?2:0)):format==1?NativeModel.ModelBeginScene(path,0,60,budget,approximate?1:0):format==2?NativeModel.ModelBeginGlb(path,budget,approximate?1:0):format==3?NativeModel.ModelBeginPso(path,textures,motion,fps,eulerKeyBytes,budget):format==4?NativeModel.ModelBeginScene(path,1,fps,budget,approximate?1:0):NativeModel.ModelBegin(path,budget);
-                if(token==0)throw new global::System.IO.IOException("Model input, native budget or handle limit is invalid.");}
-                int result=format!=0?1:NativeModel.ModelStep(token);if(result<0)throw new global::System.IO.IOException("Invalid or truncated model package, or insufficient native memory.");if(result==0){Task.Run(Step);return;}cancellation.ThrowIfCancellationRequested();var model=new Model(token);token=0;Completion.SetResult(model);}catch(Exception error){if(token!=0){try{NativeModel.ModelDispose(token);}catch(Exception closeError){error=closeError;}token=0;}Completion.SetException(error);}}
+        internal PackageLoadWork(string path,int budget,CancellationToken cancellation)
+        {
+            this.path=path;
+            this.budget=budget;
+            this.cancellation=cancellation;
+        }
+        internal void Step()
+        {
+            try
+            {
+                cancellation.ThrowIfCancellationRequested();
+                if(token==0)
+                {
+                    token=NativeModel.ModelBegin(path,budget);
+                    if(token==0)throw new global::System.IO.IOException("Model input, native budget or handle limit is invalid.");
+                }
+                int result=NativeModel.ModelStep(token);
+                if(result<0)throw new global::System.IO.IOException("Invalid or truncated model package, or insufficient native memory.");
+                if(result==0){Task.Run(Step);return;}
+                cancellation.ThrowIfCancellationRequested();
+                var model=new Model(token);
+                token=0;
+                Completion.SetResult(model);
+            }
+            catch(Exception error)
+            {
+                if(token!=0)
+                {
+                    try{NativeModel.ModelDispose(token);}
+                    catch(Exception closeError){error=closeError;}
+                    token=0;
+                }
+                Completion.SetException(error);
+            }
+        }
     }
     private sealed class MemoryJ3dWork
     {

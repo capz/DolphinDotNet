@@ -1,29 +1,33 @@
 #include "dnd_card_transaction.h"
-#include "dnd_fst.h"
+#include "dnd_runtime_features.h"
 #include "dnd_storage.h"
-#include "dnd_file_extents.h"
-#include "dnd_gcloader.h"
 #ifdef DND_GAMECUBE_STORAGE
-#include <dvm.h>
 #include <errno.h>
-#include <fat.h>
-#include <fcntl.h>
 #include <gccore.h>
-#include <iso9660.h>
 #include <malloc.h>
 #include <ogc/card.h>
-#include <ogc/dvd.h>
-#include <sdcard/gcsd.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+static void *workareas[2];
+static char games[2][5], companies[2][3];
+static bool card_initialized;
+
+#ifdef DND_FEATURE_STORAGE
+#include "dnd_fst.h"
+#include "dnd_file_extents.h"
+#include "dnd_gcloader.h"
+#include <dvm.h>
+#include <fat.h>
+#include <fcntl.h>
+#include <iso9660.h>
+#include <ogc/dvd.h>
+#include <sdcard/gcsd.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
 static const char *names[] = {"carda", "cardb", "sd", "dvd", "mca", "mcb", "gcloader"};
-static void *workareas[2];
-static char games[2][5], companies[2][3];
-static bool card_initialized;
 /* Retain the mounted cache-layer device and partition offset, so extent
  * inspection sees the same filesystem state as the devoptab writer. */
 static DvmDisc *mounted_discs[7];
@@ -97,6 +101,7 @@ int dnd_gc_select_gcloader_disc_image(const char *native_path) {
   DndGcLoaderIo io={NULL,gcloader_command,gcloader_read_mapped};
   return dnd_gcloader_select_contiguous(&io,first_sector,length,expected_header);
 }
+#endif
 int dnd_gc_card_recover(int device);
 static int card_errno(int rc) {
   if (rc >= 0)
@@ -122,6 +127,7 @@ static int card_errno(int rc) {
     return -EIO;
   }
 }
+#ifdef DND_FEATURE_STORAGE
 bool dnd_gc_mount_disc(int format);
 void dnd_gc_unmount_disc(void);
 bool dnd_gc_mount_volume(const DndMountConfiguration *request,DndMountConfiguration *effective) {
@@ -168,7 +174,9 @@ bool dnd_gc_mount(int device) {
   DndMountConfiguration request={.device=device,.kind=1,.partition_lba=-1,.cache_pages=4,.sectors_per_page=8,.source_device=-1},effective;
   return dnd_gc_mount_volume(&request,&effective);
 }
+#endif
 bool dnd_gc_storage_unmount(int device) {
+#ifdef DND_FEATURE_STORAGE
   if (device == 3) {
     dnd_gc_unmount_disc();
     return true;
@@ -180,6 +188,7 @@ bool dnd_gc_storage_unmount(int device) {
     mount_gates[device]=NULL;mount_interfaces[device]=NULL;
     return true;
   }
+#endif
   if (device >= 4 && device < 6) {
     int slot = device - 4;
     CARD_Unmount(slot);
@@ -196,8 +205,12 @@ static void identity(int slot) {
 #include "dnd_card_blocks.inc"
 bool dnd_gc_card_mount(int device, const char *game, const char *company) {
   int slot = device - 4;
-  if (slot < 0 || slot > 1 || dnd_cmgr_active(slot))
+  if (slot < 0 || slot > 1)
     return false;
+#ifdef DND_FEATURE_CARD_MANAGER
+  if (dnd_cmgr_active(slot))
+    return false;
+#endif
   if (!card_initialized) {
     CARD_Init(game, company);
     card_initialized = true;

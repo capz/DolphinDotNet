@@ -1,4 +1,5 @@
 #include "dnd_dol.h"
+#include "dnd_runtime_features.h"
 #include "dnd_storage.h"
 #include <limits.h>
 #include <stdlib.h>
@@ -123,11 +124,15 @@ static int locate(int token) {
     return -1;
 }
 static void release(int i) {
+#ifdef DND_FEATURE_DOL_FILES
     int file = slots[i].file;
+#endif
     void *allocation = slots[i].allocation;
     memset(&slots[i], 0, sizeof(slots[i]));
     free(allocation);
+#ifdef DND_FEATURE_DOL_FILES
     if (file>0) dnd_fs_close(file);
+#endif
 }
 /* Results: -1 malformed, -2 memory, -3 overlap, -4 I/O, -5 capacity,
  * -6 stale handle, -7 already requested, -8 unsupported platform. */
@@ -175,6 +180,7 @@ int dnd_dol_prepare(DndArray *image) {
     slots[i].ready = true;
     return slots[i].token;
 }
+#ifdef DND_FEATURE_DOL_FILES
 int dnd_dol_begin(DndString *path) {
     if (!dnd_dol_platform_supported()) return -8;
     char native[1024];
@@ -230,6 +236,7 @@ int dnd_dol_step(int token) {
     slots[i].ready = true;
     return 1;
 }
+#endif
 int dnd_dol_info(int token, int kind) {
     int i = locate(token);
     if (i<0) return -6;
