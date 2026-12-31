@@ -1,4 +1,5 @@
 #include "dnd_platform_player.h"
+#include "dnd_runtime_features.h"
 #include "dnd_platform.h"
 #include "dnd_managed.h"
 #include "dnd_input.h"
@@ -43,7 +44,7 @@ int main(int argc,char **argv) {
     dnd_managed_heap_init(&heap,managed_heap_memory,sizeof(managed_heap_memory));
     dnd_console_write_line("DOLPHINDOTNET");
     dnd_console_write_line("MANAGED C# AOT / GX / PAD");
-#ifndef DND_NO_AUTONETWORK
+#if defined(DND_FEATURE_NETWORK) && !defined(DND_NO_AUTONETWORK)
     int network_status=dnd_network_init();
     network_status=network_status<0?-1:dnd_net_status();
     dnd_console_write_line(network_status==1?"NETWORK: READY":network_status==0?"NETWORK: CONFIGURING":"NETWORK: UNAVAILABLE");
@@ -53,14 +54,24 @@ int main(int argc,char **argv) {
 #ifdef DND_PLATFORM_AUDIO
     dnd_platform_player_shutdown();
 #endif
+#ifdef DND_FEATURE_AUDIO
     dnd_audio_shutdown();
+#endif
+#ifdef DND_FEATURE_CARD_MANAGER
     dnd_cmgr_shutdown();
+#endif
+#ifdef DND_FEATURE_DOL
     if (dnd_dol_pending() && managed_result==0 && !dnd_exception_pending()) {
         dnd_input_shutdown();
+#ifdef DND_FEATURE_NETWORK
         dnd_net_stop();
+#endif
+#ifdef DND_FEATURE_CARD
         dnd_storage_shutdown();
+#endif
     }
     dnd_dol_finish(managed_result==0 && !dnd_exception_pending());
+#endif
     bool failed=managed_result!=0 || dnd_exception_pending();
     dnd_console_write_line(failed?"MANAGED MAIN: FAILED":"MANAGED MAIN: OK");
     if (failed) {

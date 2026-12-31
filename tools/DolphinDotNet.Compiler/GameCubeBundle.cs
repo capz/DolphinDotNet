@@ -37,25 +37,26 @@ internal sealed record GdbUsbOptions(int Channel)
 
 /// <summary>
 /// Produces a relocatable native build directory using the reachable AOT
-/// method graph. Native libraries are conservative until the monolithic
-/// runtime has per-feature link boundaries.
+/// method graph. GameCube builds resolve native operations and their dependencies.
 /// </summary>
 internal static class GameCubeBundle
 {
-    private static readonly (string Name, string[] Prefixes, string[] Libs)[] FeatureMap =
+    // Used only for target compatibility checks and the old full-profile
+    // startup behavior. GameCube module selection uses bound operations.
+    private static readonly (string Name, string[] Prefixes)[] LegacyFeatureMap =
     {
-        ("networking", new[] {"System.Net.", "Dolphin.Network."}, new[] {"-lbba", "-logc"}),
-        ("entropy", new[] {"Dolphin.Security.PlatformEntropy", "Dolphin.Security.NativeEntropy"}, new[] {"-ldndentropy", "-logc"}),
-        ("storage", new[] {"System.IO.", "Dolphin.Storage."}, new[] {"-lfat", "-ldvm", "-liso9660", "-logc"}),
-        ("aram", new[] {"Dolphin.IO.Aram", "Dolphin.Aram."}, new[] {"-logc"}),
-        ("graphics", new[] {"Dolphin.Graphics.", "Dolphin.Models."}, new[] {"-logc", "-lm"}),
-        ("input", new[] {"Dolphin.Input."}, new[] {"-logc"}),
-        ("timing", new[] {"Dolphin.Timing."}, new[] {"-logc"}),
-        ("audio", new[] {"Dolphin.Audio."}, new[] {"-laesnd", "-logc"}),
-        ("unsupported-sound", new[] {"System.Media.", "Dolphin.Sound."}, Array.Empty<string>())
+        ("networking", ["System.Net.", "Dolphin.Network."]),
+        ("entropy", ["Dolphin.Security.PlatformEntropy", "Dolphin.Security.NativeEntropy"]),
+        ("storage", ["System.IO.", "Dolphin.Storage."]),
+        ("aram", ["Dolphin.IO.Aram", "Dolphin.Aram."]),
+        ("graphics", ["Dolphin.Graphics.", "Dolphin.Models."]),
+        ("input", ["Dolphin.Input."]),
+        ("timing", ["Dolphin.Timing."]),
+        ("audio", ["Dolphin.Audio."]),
+        ("unsupported-sound", ["System.Media.", "Dolphin.Sound."])
     };
 
-    internal static void Emit(string assembly, string directory, AotCompilation compilation, string platform, GdbTcpOptions? gdbTcp = null, bool debugSymbols = false, GdbUsbOptions? gdbUsb = null, bool sampleControls = false)
+    internal static void Emit(string assembly, string directory, AotCompilation compilation, string platform, GdbTcpOptions? gdbTcp = null, bool debugSymbols = false, GdbUsbOptions? gdbUsb = null, bool sampleControls = false, string? nativeFeatures = null)
     {
         if (gdbTcp is not null && gdbUsb is not null)
             throw new ArgumentException("TCP and USB Gecko debugger transports are mutually exclusive.");
@@ -91,7 +92,7 @@ internal static class GameCubeBundle
                 throw new NotSupportedException(
                     $"API '{type}' requires platform '{required}', but target is '{platform}'.");
         }
-        var features = FeatureMap.Where(feature =>
+        var features = LegacyFeatureMap.Where(feature =>
             reachable.Any(type => feature.Prefixes.Any(prefix =>
                 type.StartsWith(prefix, StringComparison.Ordinal)))).ToArray();
         if (features.Any(x => x.Name == "unsupported-sound"))
@@ -114,33 +115,63 @@ internal static class GameCubeBundle
         if (platform != "gamecube" && features.Any(f => f.Name == "entropy"))
             throw new NotSupportedException("Dolphin.Security.PlatformEntropy currently supports the GameCube native target only.");
 
+        if (nativeFeatures != null && platform != "gamecube")
+            throw new NotSupportedException("--native-features requires the GameCube target.");
+        var plan = platform == "gamecube" ? GameCubeFeatures.Resolve(compilation, debugSymbols, nativeFeatures) : null;
+        aramMusic |= plan?.Has("aram-audio") == true;
+        bool full = plan == null || plan.Full;
+        bool Include(string module) => full || plan!.Has(module);
+        bool storage = Include("storage");
+        bool import = Include("model-import");
+        bool legacyNetwork = features.Any(f => f.Name == "networking");
+        bool autoNetwork = plan?.AutoNetwork == true || (full && legacyNetwork);
+        bool network = Include("network");
+        bool tls = plan?.Has("tls") == true || (full && legacyNetwork);
+        bool entropy = plan?.Has("entropy") ?? features.Any(f => f.Name == "entropy");
+        bool firmwareHeap = reachable.Contains("Dolphin.System.FirmwareImage", StringComparer.Ordinal);
+
         Directory.CreateDirectory(directory);
         foreach (var sub in new[] { "source", "include", "scripts" })
             Directory.CreateDirectory(Path.Combine(directory, sub));
 
         foreach (var path in Directory.GetFiles(Path.Combine(root, "include"), "*", SearchOption.AllDirectories))
         {
+            if (!import && Path.GetFileName(path) is "dnd_ufbx.h" or "dnd_ufbx_impl.h" or "dnd_cgltf.h") continue;
             var destination=Path.Combine(directory,"include",Path.GetRelativePath(Path.Combine(root,"include"),path));
             Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
             File.Copy(path,destination,true);
         }
         foreach (var path in Directory.GetFiles(Path.Combine(root, "source"), "*.inc"))
-            File.Copy(path, Path.Combine(directory, "source", Path.GetFileName(path)), true);
-        foreach (var path in Directory.GetFiles(Path.Combine(root, "source"), "*.h"))
-            File.Copy(path, Path.Combine(directory, "source", Path.GetFileName(path)), true);
-        foreach (var path in Directory.GetFiles(Path.Combine(root, "source", "jitterentropy"), "*", SearchOption.AllDirectories))
         {
-            var destination = Path.Combine(directory, "source", "jitterentropy",
-                Path.GetRelativePath(Path.Combine(root, "source", "jitterentropy"), path));
-            Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-            File.Copy(path, destination, true);
+            var name = Path.GetFileName(path);
+            if (name == "model_residency.inc" && !Include("model-residency")) continue;
+            if (name != "model_residency.inc" && name.StartsWith("model_", StringComparison.Ordinal) && !import) continue;
+            if (name.StartsWith("audio_", StringComparison.Ordinal) && !Include("audio-codecs")) continue;
+            if (!storage && name.StartsWith("storage_", StringComparison.Ordinal)) continue;
+            File.Copy(path, Path.Combine(directory, "source", name), true);
         }
-        Directory.CreateDirectory(Path.Combine(directory,"vendor","ufbx"));
-        File.Copy(Path.Combine(root,"vendor","ufbx","LICENSE"),Path.Combine(directory,"vendor","ufbx","LICENSE"),true);
+        if (entropy || full)
+        {
+            foreach (var path in Directory.GetFiles(Path.Combine(root, "source"), "*.h"))
+                File.Copy(path, Path.Combine(directory, "source", Path.GetFileName(path)), true);
+            foreach (var path in Directory.GetFiles(Path.Combine(root, "source", "jitterentropy"), "*", SearchOption.AllDirectories))
+            {
+                var destination = Path.Combine(directory, "source", "jitterentropy",
+                    Path.GetRelativePath(Path.Combine(root, "source", "jitterentropy"), path));
+                Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+                File.Copy(path, destination, true);
+            }
+            File.Copy(Path.Combine(root,"scripts","build_entropy.py"),Path.Combine(directory,"scripts","build_entropy.py"),true);
+        }
+        if (import)
+        {
+            Directory.CreateDirectory(Path.Combine(directory,"vendor","ufbx"));
+            File.Copy(Path.Combine(root,"vendor","ufbx","LICENSE"),Path.Combine(directory,"vendor","ufbx","LICENSE"),true);
+        }
         File.Copy(Path.Combine(root, "scripts", "dol_sections.py"),
             Path.Combine(directory, "scripts", "dol_sections.py"), true);
-        File.Copy(Path.Combine(root,"scripts","build_tls.py"),Path.Combine(directory,"scripts","build_tls.py"),true);
-        File.Copy(Path.Combine(root,"scripts","build_entropy.py"),Path.Combine(directory,"scripts","build_entropy.py"),true);
+        if (tls || full)
+            File.Copy(Path.Combine(root,"scripts","build_tls.py"),Path.Combine(directory,"scripts","build_tls.py"),true);
         if (platform == "gamecube")
         {
             var boot = Path.Combine(directory, "boot", "gamecube");
@@ -150,9 +181,11 @@ internal static class GameCubeBundle
             // Every GameCube bundle uses the repository's verified EXI and
             // VIDEO corrections, including apps using raw VIDEO bindings.
             Directory.CreateDirectory(Path.Combine(directory, "vendor", "libogc2"));
-            foreach (var file in new[] { "build_exi_overlay.sh", "build_aesnd_overlay.py", "verify_exi_source.py", "verify_video_source.py",
-                                         "build_fat_overlay.py", "prepare_fat_overlay.py", "build_bba_overlay.py",
-                                         "patch_bba_driver.py", "native_bba_rx.inc" })
+            var scripts = new List<string> { "build_exi_overlay.sh", "verify_exi_source.py", "verify_video_source.py" };
+            if (storage) scripts.AddRange(["build_fat_overlay.py", "prepare_fat_overlay.py"]);
+            if (network) scripts.AddRange(["build_bba_overlay.py", "patch_bba_driver.py", "native_bba_rx.inc"]);
+            if (full || aramMusic) scripts.Add("build_aesnd_overlay.py");
+            foreach (var file in scripts)
                 // Existing Windows checkouts and packaged compilers can still
                 // contain CRLF even with the repository's LF checkout rule.
                 File.WriteAllText(Path.Combine(directory, "scripts", file),
@@ -246,15 +279,7 @@ internal static class GameCubeBundle
                 "}\n");
         }
 
-        var sources = new[] {
-            "aram", "audio", "audio_gamecube", "audio_aram", "platform_audio", "platform_sequence", "platform_mixer", "platform_player", "platform_player_gamecube", "async_runtime", "bcl", "card_transaction", "console_overlay", "debug_heartbeat", "debug_automation", "asset_corpus", "asset_fixture", "asset_compat", "disc_gamecube", "fst",
-            "fst_gamecube", "iso_file", "dol", "dol_gamecube", "launch", "hardware", "gc_stw", "graphics_gx", "graphics_device", "draw_resources", "platform_font", "platform_font_pages", "gx_raw", "gx_guard", "input", "input_gamecube",
-            "main", "managed_runtime", "system_firmware", "numeric", "model", "model_obj", "model_source", "model_ufbx", "model_animation",
-            "model_graphics", "model_transform", "model_uv_topology", "tls", "network", "network_gamecube",
-            "network_gamecube_backend", "network_link_gamecube", "performance", "platform_gamecube", "platform_entropy",
-            "storage", "storage_gamecube", "gcloader", "card_manager", "contiguous_write", "file_extents", "file_optimize", "verified_copy", "stw", "system", "text", "timing", "worker"
-        };
-
+        var sources = plan?.Sources ?? GameCubeFeatures.AllSources;
         if (platform == "wiiu")
         {
             // This subset is independent of libogc. A Wii U-native entry
@@ -273,30 +298,42 @@ internal static class GameCubeBundle
             File.Copy(Path.Combine(root, "source", name + ".c"),
                 Path.Combine(directory, "source", name + ".c"), true);
 
-        File.WriteAllText(Path.Combine(directory, "Makefile"), Makefile(platform, features.Any(f => f.Name == "networking"), features.Any(f => f.Name == "entropy"), gdbTcp is not null, gdbUsb is not null, debugSymbols, sampleControls, reachable.Contains("Dolphin.System.FirmwareImage", StringComparer.Ordinal), reachable.Contains("Dolphin.System.SystemAudioSession", StringComparer.Ordinal), reachable.Contains("Dolphin.IO.LaunchContext", StringComparer.Ordinal), aramMusic));
+        var libs = platform == "wiiu" ? "-lwut -lm" :
+            (tls ? "-ldndtls " : "") + (entropy ? "-ldndentropy " : "") +
+            (gdbTcp != null || gdbUsb != null ? "-ldb " : "") +
+            (storage ? "-lfat -ldvm -liso9660 " : "") + (network ? "-lbba " : "") +
+            (Include("audio") ? "-laesnd " : "") + "-logc -lm";
+        var makefile = Makefile(platform, plan, sources, libs, usesNetworking: autoNetwork, tls: tls,
+            usesEntropy: entropy, gdbTcp: gdbTcp != null, gdbUsb: gdbUsb != null,
+            debugSymbols: debugSymbols, sampleControls: sampleControls, firmwareHeap: firmwareHeap,
+            systemAudio: plan?.Has("platform-audio") == true || (full && reachable.Contains("Dolphin.System.SystemAudioSession")),
+            launchContext: plan?.Has("launch") == true || (full && reachable.Contains("Dolphin.IO.LaunchContext")), aramMusic: aramMusic);
+        File.WriteAllText(Path.Combine(directory, "Makefile"), makefile);
         var report = new StringBuilder();
         report.AppendLine("DolphinDotNet AOT Native Dependencies");
         report.AppendLine("Target: " + platform);
-        report.AppendLine("Managed heap default bytes: " + (platform == "gamecube" && reachable.Contains("Dolphin.System.FirmwareImage", StringComparer.Ordinal) ? "8388608 (firmware)" : "262144"));
+        report.AppendLine("Managed heap default bytes: " + (platform == "gamecube" && firmwareHeap ? "8388608 (firmware)" : "262144"));
         report.AppendLine("Assembly: " + Path.GetFileName(assembly));
         report.AppendLine("Managed source symbols: " + (debugSymbols ? "enabled" : "disabled"));
         report.AppendLine("GDB debugger: " + (gdbTcp is not null ? $"TCP {gdbTcp.Ip}:{gdbTcp.Port}" : gdbUsb is not null ? $"USB Gecko EXI channel {gdbUsb.Channel}" : "disabled"));
         if (gdbTcp is not null)
             report.AppendLine("Normal automatic BBA initialization is disabled; the GDB stub owns a separate polling network stack. Concurrent application networking is not validated.");
         report.AppendLine("Allowed managed API platforms: " + string.Join(", ", supportedApiPlatforms));
-        report.AppendLine("Managed API compatibility does not imply native binary/library compatibility.");
-        report.AppendLine("Detection: declaring types of reachable AOT methods; unused using directives are ignored.");
-        report.AppendLine("Selected: " + (features.Length == 0 ? "core" : string.Join(", ", features.Select(f => f.Name))));
-        report.AppendLine("Feature -> namespace prefixes -> native libraries:");
-        foreach (var feature in FeatureMap)
-            report.AppendLine(feature.Name + " -> " + string.Join(", ", feature.Prefixes) +
-                " -> " + (feature.Libs.Length == 0 ? "UNSUPPORTED" :
-                    platform == "wiiu" ? "WUT-NATIVE BACKEND REQUIRED (not libogc)" :
-                    string.Join(" ", feature.Libs)));
-        report.AppendLine("GameCube and Wii use separate libogc2 target library directories and rules.");
-        report.AppendLine("Wii U uses wut and RPX, not ELF-to-DOL conversion.");
-        report.AppendLine("Library pruning is not yet safe because the existing native runtime is monolithic.");
-        report.AppendLine("Wii and Wii U native backends are incomplete; validate or provide target-specific adapters before deploying.");
+        report.AppendLine("Managed methods: " + compilation.ValueMethods.Count);
+        if (plan != null)
+        {
+            report.AppendLine(plan.Full ? "Full native runtime (compatibility mode)" : "Native modules selected from reachable operations");
+            report.AppendLine("Selected: " + string.Join(", ", plan.Names));
+            foreach (var reason in plan.Reasons) report.AppendLine("  " + reason);
+            report.AppendLine("Automatic network startup: " + (autoNetwork && gdbTcp == null ? "enabled" : "disabled"));
+        }
+        else
+        {
+            report.AppendLine("Selected: " + string.Join(", ", features.Select(f => f.Name)));
+            report.AppendLine("Wii and Wii U native backends are incomplete. Validate platform adapters before deploying.");
+        }
+        report.AppendLine("Native libraries: " + libs);
+        report.AppendLine("Runtime sources (" + sources.Length + "): " + string.Join(", ", sources.Select(n => n + ".c")));
         File.WriteAllText(Path.Combine(directory, "DEPENDENCIES.txt"), report.ToString());
     }
 
@@ -317,14 +354,19 @@ internal static class GameCubeBundle
         throw new DirectoryNotFoundException("The DolphinDotNet repository's native sources are required to emit a self-contained build directory.");
     }
 
-    private static string Makefile(string platform, bool usesNetworking, bool usesEntropy, bool gdbTcp, bool gdbUsb, bool debugSymbols, bool sampleControls, bool firmwareHeap, bool systemAudio, bool launchContext, bool aramMusic)
+    private static string Makefile(string platform, GameCubeFeatures? plan, string[] sources, string libs,
+        bool usesNetworking, bool tls, bool usesEntropy, bool gdbTcp, bool gdbUsb,
+        bool debugSymbols, bool sampleControls, bool firmwareHeap, bool systemAudio, bool launchContext, bool aramMusic)
     {
         var isWiiU = platform == "wiiu";
         var overlayTelemetry = debugSymbols && platform == "gamecube";
         var rules = isWiiU ? "$(DEVKITPRO)/wut/share/wut_rules"
             : "$(DEVKITPRO)/libogc2/" + (platform == "wii" ? "wii_rules" : "gamecube_rules");
         var suffix = isWiiU ? "rpx" : "dol";
-        var libs = isWiiU ? "-lwut -lm" : (gdbTcp || gdbUsb ? "-ldb " : "") + "-lfat -ldvm -liso9660 -lbba -laesnd -logc -lm";
+        bool fatOverlay = platform == "gamecube" && (plan!.Full || plan.Has("storage"));
+        bool bbaOverlay = platform == "gamecube" && usesNetworking;
+        var overlays = (platform == "gamecube" ? " $(EXI_OVERLAY)" : "") +
+            (fatOverlay ? " $(FAT_OVERLAY) $(DVM_OVERLAY)" : "");
         var library = isWiiU ? "$(DEVKITPRO)/wut"
             : "$(DEVKITPRO)/libogc2/" + (platform == "wii" ? "wii" : "gamecube");
         var builder = new StringBuilder();
@@ -340,7 +382,7 @@ internal static class GameCubeBundle
         builder.AppendLine("SOURCES := source");
         builder.AppendLine("INCLUDES := include");
         builder.AppendLine("LIBDIRS := " + library);
-        builder.AppendLine("LIBS := " + (usesNetworking ? "-ldndtls " : "") + (usesEntropy ? "-ldndentropy " : "") + libs);
+        builder.AppendLine("LIBS := " + libs);
         var symbols = debugSymbols ? "-Og -g3 -gdwarf-4 -fno-inline -fno-omit-frame-pointer -fno-optimize-sibling-calls" : "-O2 -g";
         builder.AppendLine("CFLAGS := " + symbols + " -Wall -Wextra $(MACHDEP) $(INCLUDE)" +
             (isWiiU ? " -D__WIIU__ -D__WUT__" :
@@ -351,10 +393,15 @@ internal static class GameCubeBundle
                 " -DDND_GAMECUBE_STORAGE -DDND_NO_AUTONETWORK") +
             (overlayTelemetry ? " -DDND_DEBUG_TELEMETRY" : "") +
             (overlayTelemetry ? " -DDND_DEBUG_AUTOMATION" : "") +
-            (sampleControls ? " -DDND_SAMPLE_CONTROLS" : "") + (usesNetworking ? " -DDND_TLS" : "") +
+            (sampleControls ? " -DDND_SAMPLE_CONTROLS" : "") + (tls ? " -DDND_TLS" : "") +
             (usesEntropy ? " -DDND_PLATFORM_ENTROPY" : "") + (systemAudio ? " -DDND_PLATFORM_AUDIO" : "") +
             (aramMusic ? " -DDND_ARAM_MUSIC" : "") +
             (launchContext ? " -DDND_CAPTURE_LAUNCH_ARGUMENTS" : ""));
+        if (plan is { Full: false })
+        {
+            builder.AppendLine("CFLAGS += -DDND_SELECTIVE_RUNTIME " + string.Join(" ",
+                plan.Names.Select(n => "-DDND_FEATURE_" + n.Replace('-', '_').ToUpperInvariant())));
+        }
         if (!isWiiU)
         {
             builder.AppendLine("DND_MANAGED_HEAP_BYTES ?= " + (firmwareHeap ? "8388608" : "262144"));
@@ -377,11 +424,17 @@ internal static class GameCubeBundle
         builder.AppendLine("export OUTPUT := $(CURDIR)/$(TARGET)");
         builder.AppendLine("export VPATH := $(CURDIR)/source");
         builder.AppendLine("export DEPSDIR := $(CURDIR)/$(BUILD)");
-        builder.AppendLine("export OFILES := $(notdir $(patsubst %.c,%.o,$(wildcard source/*.c)))");
-        builder.AppendLine("export INCLUDE := -I$(CURDIR)/include " + (usesNetworking ? "-I$(CURDIR)/build/tls/source/include " : "") + "-I" + library + "/include -I$(CURDIR)/build");
-        builder.AppendLine("export LIBPATHS := " + (usesNetworking ? "-L$(CURDIR)/build/tls " : "") + (usesEntropy ? "-L$(CURDIR)/build/entropy " : "") + (platform == "gamecube" ?
-            "-L$(CURDIR)/build/exi-overlay -L$(CURDIR)/build/fat-overlay " : "") + "-L" + library + "/lib");
-        if (platform == "gamecube" && usesNetworking)
+        // Preserve caller-added C files. Exclude stale SDK files left by a
+        // previous direct --bundle invocation without deleting user files.
+        var excluded = GameCubeFeatures.AllSources.Except(sources)
+            .Concat(gdbTcp || gdbUsb ? [] : new[] { "debug_gamecube" }).ToList();
+        if (platform != "wiiu") excluded.Add("wiiu_main");
+        builder.AppendLine("SKIP_SOURCES := " + string.Join(" ", excluded.Select(n => "source/" + n + ".c")));
+        builder.AppendLine("export OFILES := $(notdir $(patsubst %.c,%.o,$(filter-out $(SKIP_SOURCES),$(wildcard source/*.c))))");
+        builder.AppendLine("export INCLUDE := -I$(CURDIR)/include " + (tls ? "-I$(CURDIR)/build/tls/source/include " : "") + "-I" + library + "/include -I$(CURDIR)/build");
+        builder.AppendLine("export LIBPATHS := " + (tls ? "-L$(CURDIR)/build/tls " : "") + (usesEntropy ? "-L$(CURDIR)/build/entropy " : "") + (platform == "gamecube" ?
+            "-L$(CURDIR)/build/exi-overlay " : "") + (fatOverlay ? "-L$(CURDIR)/build/fat-overlay " : "") + "-L" + library + "/lib");
+        if (bbaOverlay)
         {
             builder.AppendLine("DND_BBA_TCP_WINDOW_BYTES ?= 2920");
             builder.AppendLine("ifneq ($(DND_BBA_TCP_WINDOW_BYTES),0)");
@@ -409,6 +462,9 @@ internal static class GameCubeBundle
                 builder.AppendLine("all: dnd-aesnd");
             }
             if (usesNetworking) builder.AppendLine("dnd-bba: $(EXI_OVERLAY)");
+        }
+        if (fatOverlay)
+        {
             builder.AppendLine("export FAT_OVERLAY := $(CURDIR)/build/fat-overlay/libfat.a");
             builder.AppendLine("export DVM_OVERLAY := $(CURDIR)/build/fat-overlay/libdvm.a");
             builder.AppendLine("$(FAT_OVERLAY): scripts/build_fat_overlay.py scripts/prepare_fat_overlay.py");
@@ -416,7 +472,8 @@ internal static class GameCubeBundle
             builder.AppendLine("$(DVM_OVERLAY): $(FAT_OVERLAY)");
             builder.AppendLine("\t@test -f \"$@\" || python3 scripts/build_fat_overlay.py");
         }
-        if(usesNetworking){
+        if (tls)
+        {
             builder.AppendLine(".PHONY: dnd-tls");
             builder.AppendLine("dnd-tls: $(BUILD)");
             builder.AppendLine("\tpython3 scripts/build_tls.py --output build/tls --cc \"$(CC)\" --ar \"$(AR)\" --cflags \"$(CFLAGS)\" --config include/dnd_tls_config.h");
@@ -435,15 +492,15 @@ internal static class GameCubeBundle
             builder.AppendLine("\tpython3 boot/gamecube/pack.py apploader.elf apploader.img --dol \"$(OUTPUT).dol\"");
         }
         builder.AppendLine(".PHONY: all clean");
-        builder.AppendLine("all: " + (usesNetworking ? "dnd-tls " + (platform == "gamecube" ? "dnd-bba " : "") : "") + (usesEntropy ? "dnd-entropy " : "") + (platform == "gamecube" ?
-            "$(EXI_OVERLAY) $(FAT_OVERLAY) $(DVM_OVERLAY) $(BUILD)" : "$(BUILD)"));
+        builder.AppendLine("all:" + (tls ? " dnd-tls" : "") + (bbaOverlay ? " dnd-bba" : "") +
+            (usesEntropy ? " dnd-entropy" : "") + overlays + " $(BUILD)");
         builder.AppendLine("\t@$(MAKE) --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile");
         if (platform == "gamecube")
             builder.AppendLine("\t@$(MAKE) --no-print-directory -f boot/gamecube/Makefile OUTPUT=\"$(CURDIR)/apploader\"");
         builder.AppendLine("$(BUILD):");
         builder.AppendLine("\t@mkdir -p $@");
         builder.AppendLine("clean:");
-        builder.AppendLine("\t@rm -rf $(BUILD) $(OUTPUT).elf $(OUTPUT)." + suffix);
+        builder.AppendLine("\t@rm -rf $(BUILD) $(OUTPUT).elf $(OUTPUT)." + suffix + " $(OUTPUT).dnd-report.txt");
         if (platform == "gamecube")
             builder.AppendLine("\t@$(MAKE) --no-print-directory -f boot/gamecube/Makefile OUTPUT=\"$(CURDIR)/apploader\" clean");
         builder.AppendLine("else");
@@ -453,7 +510,7 @@ internal static class GameCubeBundle
         // directory must rebuild when switching the optimization control.
         builder.AppendLine(".PHONY: dnd-force-flags");
         builder.AppendLine(".dnd-native-flags: dnd-force-flags");
-        builder.AppendLine("\t@printf '%s\\n' \"$(CC)\" \"$(CFLAGS)\" \"$(LDFLAGS)\" \"$(LIBPATHS)\" \"$(LIBS)\" > $@.tmp");
+        builder.AppendLine("\t@printf '%s\\n' \"$(CC)\" \"$(CFLAGS)\" \"$(LDFLAGS)\" \"$(LIBPATHS)\" \"$(LIBS)\" \"$(OFILES)\" > $@.tmp");
         builder.AppendLine("\t@cmp -s $@.tmp $@ || cp $@.tmp $@");
         builder.AppendLine("$(OFILES): .dnd-native-flags");
         if (isWiiU)
@@ -465,11 +522,12 @@ internal static class GameCubeBundle
         {
             builder.AppendLine("$(OUTPUT).dol: $(OUTPUT).elf");
             builder.AppendLine("\telf2dol $< $@");
-            builder.AppendLine("\tpython3 \"$(DOL_VALIDATOR)\" --pad $@");
+            builder.AppendLine("\tpython3 \"$(DOL_VALIDATOR)\" --pad $@" + (platform == "gamecube"
+                ? " --report $(OUTPUT).dnd-report.txt --heap $(DND_MANAGED_HEAP_BYTES) --nm \"$(DEVKITPPC)/bin/powerpc-eabi-nm\"" : ""));
             if (debugSymbols)
                 builder.AppendLine("\tpython3 \"$(dir $(OUTPUT))scripts/dnd_debug_addresses.py\" --elf $(OUTPUT).elf --source-map \"$(dir $(OUTPUT))dnd-il-debug.json\" --output $(OUTPUT).dnd-addresses.json --readelf \"$(DEVKITPPC)/bin/powerpc-eabi-readelf\"");
         }
-        builder.AppendLine("$(OUTPUT).elf: $(OFILES) .dnd-native-flags" + (usesEntropy ? " $(ENTROPY_LIBRARY)" : "") + (platform == "gamecube" ? " $(EXI_OVERLAY) $(FAT_OVERLAY) $(DVM_OVERLAY) $(BBA_OVERLAY)" : ""));
+        builder.AppendLine("$(OUTPUT).elf: $(OFILES) .dnd-native-flags" + (usesEntropy ? " $(ENTROPY_LIBRARY)" : "") + overlays + (bbaOverlay ? " $(BBA_OVERLAY)" : ""));
         builder.AppendLine("\t$(CC) $(OFILES) $(LDFLAGS) $(LIBPATHS) $(LIBS) -o $@");
         builder.AppendLine("-include $(DEPENDS)");
         builder.AppendLine("endif");

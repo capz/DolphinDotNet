@@ -323,6 +323,53 @@ internal static class NativeStorageBindings
         ["CardBlocksIo"]=("dnd_card_blocks_io","isiiia",false),
         ["CardDelete"]=("dnd_card_delete","is",false),["CardEntries"]=("dnd_card_entries","i",true)
     };
+    // Classify the actual bound operation, including file-backed variants of
+    // otherwise memory-only APIs. A new native family must declare its owner.
+    internal static string Feature(string operation)
+    {
+        if (operation.StartsWith("Raw_", StringComparison.Ordinal)) return "raw-gx";
+        var symbol = Bindings[operation].Symbol;
+        var family = symbol.Split('_').ElementAtOrDefault(1);
+        return operation switch
+        {
+            _ when symbol.StartsWith("dnd_platform_player_", StringComparison.Ordinal) => "platform-audio",
+            _ when symbol.StartsWith("dnd_audio_aram_", StringComparison.Ordinal) => "aram-audio",
+            "AudioBankOpen" or "AudioBankCommand" => "audio-codecs",
+            "AudioBegin" or "AudioBeginSource" => "audio-files",
+            "AudioBeginMemory" or "AudioBeginMenu" => "audio-codecs",
+            "Unmount" or "IsMounted" => "card",
+            "DolBegin" or "DolStep" => "dol-files",
+            "ModelBegin" or "ModelStep" => "model-files",
+            "ModelBeginObj" or "ModelBeginGlb" or "ModelBeginFzero" or "ModelBeginFormat" or
+                "ModelBeginPsoEpisode3" or "ModelBeginPso" or "ModelBeginScene" or "ModelJ3dMemory" => "model-import",
+            "ModelTrs" or "ModelMultiply" or "ModelPosition" or "ModelTranslate" or "ModelRotate" or "ModelCamera" => "transform",
+            "ModelDrawEffect" or "ModelDrawModels" or "ModelDrawMaterial" or "ModelDrawAnimated" or
+                "ModelDrawAnimatedShapes" or "ModelDraw" or "ModelFrameBegin" or "ModelFrameEnd" => "model-draw",
+            "ModelResidencyBegin" or "ModelResidencyStep" or "ModelResidencyStat" => "model-residency",
+            "ConsoleSoundRead" or "ConsoleSoundWrite" => "timing",
+            "Fill" => "entropy",
+            "AssetCompatReport" => "asset-reports",
+            "DrawSin" or "DrawCos" or "DrawSqrt" => "core",
+            _ when symbol.StartsWith("dnd_net_tls_", StringComparison.Ordinal) => "tls",
+            _ => family switch
+            {
+                "asset" or "fs" or "storage" => "storage",
+                "cmgr" => "card-manager",
+                "corpus" or "fixture" => "asset-reports",
+                "hardware" or "platform" => "hardware",
+                "calendar" or "timing" => "timing",
+                "net" => "network",
+                "model" => "models",
+                "aram" or "audio" or "card" or "dol" or "firmware" or "input" or "launch" => family,
+                "async" or "numeric" or "string" or "text" => "core",
+                "console" or "performance" => "diagnostics",
+                "buffer" or "canvas" or "device" or "draw" or "effect" or "graphics" or "immediate" or
+                    "mesh" or "native" or "render" or "texture" => "graphics",
+                _ => throw new NotSupportedException($"No native module registered for {operation} ({symbol}).")
+            }
+        };
+    }
+
     internal static void Emit(StringBuilder b,ValueIrNativeStorage call)
     {
         if(call.Operation.StartsWith("Raw_",StringComparison.Ordinal)) {RawGXBindings.Emit(b,call);return;}

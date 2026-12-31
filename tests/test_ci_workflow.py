@@ -97,7 +97,10 @@ class WorkflowCoverageTests(unittest.TestCase):
         self.assertIn("branches: [main]",push.group("body"))
         self.assertNotIn("paths",push.group("body"))
         self.assertNotIn("cancel-in-progress: true",PREVIEW)
-        self.assertIn("${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}",job("verify",PREVIEW))
+        verify=job("verify",PREVIEW)
+        self.assertIn("fetch-depth: 0",verify)
+        self.assertIn("python3 eng/release_version.py",verify)
+        self.assertNotIn("GITHUB_RUN_",verify)
 
     def test_nuget_publication_event_guards(self):
         publish=job("publish",PREVIEW)

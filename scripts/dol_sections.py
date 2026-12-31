@@ -2,6 +2,7 @@
 import argparse
 from pathlib import Path
 import struct
+import subprocess
 
 HEADER_SIZE = 0x100
 MEM1_START = 0x80000000
@@ -68,10 +69,42 @@ def pad(data):
     return output
 
 
+def memory_report(data):
+    loaded = sections(data, aligned=True)
+    bss, bss_size = struct.unpack_from(">II", data, 0xD8)
+    text = sum(size for i, _, _, size in loaded if i < 7)
+    initialized = sum(size for i, _, _, size in loaded if i >= 7)
+    # elf2dol may round a data section into the start of BSS. Count those
+    # zero bytes only once, just as the loader does.
+    overlap = sum(max(0, min(addr + size, bss + bss_size) - max(addr, bss))
+                  for _, _, addr, size in loaded)
+    return (f"DOL file bytes: {len(data)}\n"
+            f"Text bytes: {text}\nInitialized data bytes: {initialized}\n"
+            f"BSS bytes: {bss_size}\n"
+            f"Static MEM1 bytes (excluding runtime allocations): {text + initialized + bss_size - overlap}\n")
+
+
+def largest_symbols(nm, elf):
+    # nm --size-sort estimates sizes for address-only linker labels, sometimes
+    # wrapping to nearly 4 GiB. Sort only symbols with a recorded ELF size.
+    output = subprocess.check_output([nm, "-S", "--defined-only", str(elf)], text=True, errors="replace")
+    symbols = []
+    for line in output.splitlines():
+        fields = line.split(maxsplit=3)
+        if len(fields) == 4 and fields[2] in "bBdDrRsStT":
+            symbols.append((int(fields[1], 16), fields[2], fields[3]))
+    largest = sorted(symbols, reverse=True)[:20]
+    return "Largest linked symbols (bytes, type, name)\n" + "".join(
+        f"{size:10d} {kind} {name}\n" for size, kind, name in largest)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("path", type=Path)
     parser.add_argument("--pad", action="store_true")
+    parser.add_argument("--report", type=Path, help="Write the bundle selection and final GameCube footprint")
+    parser.add_argument("--nm", help="PowerPC nm for the largest retained symbols")
+    parser.add_argument("--heap", type=int, help="Configured managed heap bytes")
     args = parser.parse_args()
     try:
         data = args.path.read_bytes()
@@ -79,7 +112,15 @@ def main():
             data = pad(data)
             args.path.write_bytes(data)
         sections(data, aligned=True)
-    except (OSError, ValueError) as error:
+        if args.report:
+            dependencies = args.path.with_name("DEPENDENCIES.txt").read_text(encoding="utf-8")
+            footprint = memory_report(data)
+            if args.heap is not None:
+                footprint += f"Managed heap bytes (included in BSS): {args.heap}\n"
+            symbols = "\n" + largest_symbols(args.nm, args.path.with_suffix(".elf")) if args.nm else ""
+            args.report.write_text(dependencies + "\n" + footprint + symbols, encoding="utf-8")
+            print(footprint, end="")
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"{args.path}: {error}\n")
     print(f"{args.path}: all loadable section offsets and sizes are 32-byte aligned")
 

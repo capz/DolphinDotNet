@@ -25,18 +25,15 @@ and one native build backend.
 ### Create a game
 
 Start in an empty working directory. The [NuGet templates](https://www.nuget.org/packages/DolphinDotNet.Templates)
-pin matching SDK and GameCube library versions. This example uses a published preview.
+pin matching SDK and GameCube library versions. This example targets SDK 0.2.0.
 
 ```sh
-dotnet new install DolphinDotNet.Templates::0.1.0-preview.446.1
+dotnet new install DolphinDotNet.Templates::0.2.0
 dotnet new gamecube-game -n MyGame
 cd MyGame
 ```
 
-**For preview 446.1, replace `Program.cs` before building.** The template's
-top-level statements generate an implicit argument that the native entry point
-doesn't supply. If you see `'a0' undeclared` in `generated_program.c`, use a
-parameterless `Main()` as shown here.
+The game template uses a parameterless entry point.
 
 ```csharp
 using Dolphin.Graphics;
@@ -194,6 +191,13 @@ The compiler reads the assembly and its adjacent dependencies, analyzes CIL
 and emits C, native sources, headers, a dependency report and a Makefile.
 Make produces `out/HelloGameCube/Game.dol`. To inspect just the generated C,
 skip the native toolchain and use the compiler's `--aot` mode.
+
+GameCube builds [select native features](docs/standalone-native-builds.md#gamecube-feature-selection)
+automatically. Read `Game.dnd-report.txt` beside the DOL to see why each feature
+was retained and how much static memory the game occupies.
+MSBuild uses the game assembly name in place of `Game`.
+
+To emit C without packaging the native build:
 
 ```sh
 dotnet run --project tools/DolphinDotNet.Compiler -- \

@@ -43,6 +43,8 @@ def main(area):
         # Includes ReferenceLivenessSmoke, VirtualReachabilitySmoke and
         # FrameworkDisposeSmoke under native GC stress.
         test("tools/DolphinDotNet.Compiler.Tests")
+        run("python3","tests/virtual_reachability.py") # SparseVirtualSmoke, sync and async AOT
+        run("python3","tests/native_features.py")
         # TextAllocationSmoke exercises AOT; TextAllocationTests checks CLR allocation bounds.
         run("python3","tests/text_optimizations.py")
         # Numeric and string facade contracts must execute against the
@@ -214,7 +216,7 @@ def main(area):
         test("tests/EffectCompilerTests")
         with tempfile.TemporaryDirectory() as tmp:
             run("dotnet","run","--project","tests/ModelAssetTests","-c","Release","--",tmp)
-            run("python3","scripts/ci_model_tests.py",tmp)
+            run("python3","scripts/ci_model_tests.py",tmp) # ModelPackageSmoke and full ModelSmoke host runs
         test("tests/TevMaterialTests")
         test("tests/TransformMemoryTests")
         for p in ("GraphicsSmoke","SystemFirmwareSmoke","PlatformFontSmoke","ModelSmoke","ModelAsyncSmoke","ModelDnmdSmoke"):

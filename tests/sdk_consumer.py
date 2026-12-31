@@ -45,6 +45,7 @@ def main():
         metadata = ET.fromstring(archive.read('DolphinDotNet.Sdk.nuspec'))
         version = next(e.text for e in metadata.iter() if e.tag.endswith('}version') or e.tag == 'version')
         for required in ('Sdk/Sdk.props', 'tools/compiler/native/source/main.c',
+                         'tools/compiler/native/include/dnd_runtime_features.h',
                          'tools/compiler/native/boot/gamecube/apploader.c',
                          'tools/compiler/native/boot/gamecube/Makefile',
                          'tools/compiler/native/boot/gamecube/pack.py',
@@ -158,8 +159,11 @@ def main():
         write(pong / 'ExternalPong.csproj', f'<Project Sdk="DolphinDotNet.Sdk/{version}"><PropertyGroup><TargetFramework>{framework}</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="DolphinDotNet.GameCube" Version="{version}" /></ItemGroup></Project>')
         run('dotnet', 'build', str(pong), '-c', 'Debug', '-p:DndBuildBackend=Docker')
         native_output = pong / f'bin/Debug/{framework}'
-        for suffix in ('dol', 'elf', 'apploader.img', 'dnd-debug.json', 'dnd-addresses.json'):
+        for suffix in ('dol', 'elf', 'apploader.img', 'dnd-debug.json', 'dnd-addresses.json', 'dnd-report.txt'):
             assert (native_output / f'ExternalPong.{suffix}').stat().st_size > 0
+        report = (native_output / 'ExternalPong.dnd-report.txt').read_text()
+        assert f"DOL file bytes: {(native_output / 'ExternalPong.dol').stat().st_size}" in report
+        assert 'BSS bytes:' in report and 'Largest linked symbols' in report
         # Validate launch configuration without starting an interactive emulator.
         config = json.loads((native_output / 'dolphin-run.json').read_text())
         assert Path(config['Dol']).is_file()

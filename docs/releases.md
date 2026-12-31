@@ -3,15 +3,19 @@
 `eng/Package.props` holds the default development version. Core, GameCube, SDK
 and Templates share the version; GameCube declares its Core dependency through
 its project reference. The template package embeds matching SDK/GameCube pins.
-Breaking API or SDK changes require a major version increase after 1.0; additive
-changes increment minor, fixes increment patch. Preview builds use
-`0.1.0-preview.<workflow-run>.<attempt>`; release versions are immutable.
+The first release on the stable numbering scheme is `0.2.0`. Each subsequent
+commit on the first-parent history of `main` advances the minor number once
+(`0.3.0`, `0.4.0`, and so on). The patch stays at zero. Run
+`python3 eng/release_version.py` in a full checkout of the release commit to
+print the exact version. Pull requests and retries never consume a number.
+Rerunning a commit reuses the same immutable version. A failed release may leave
+a gap. Keep the workflow filename and environment name for the NuGet OIDC policy.
 
-The **NuGet preview** workflow builds packages and tests an isolated external
+The **NuGet release** workflow builds packages and tests an isolated external
 consumer on macOS for pull requests affecting distribution or its inputs, and
 for every push to `main` (including merges that only change documentation).
 Each successful `main` push publishes its verified packages to nuget.org with
-a unique preview version. Runs are not cancelled by newer merges.
+its calculated minor version. Runs are not cancelled by newer merges.
 CI uses Windows and macOS runners only. Native GameCube/container builds,
 Linux-specific checks and real-Dolphin smoke tests are no longer scheduled.
 IDE extensions are built and released from
@@ -23,7 +27,7 @@ host before promoting a release. Verify native DOL generation, Visual Studio on
 Windows, Rider on its supported hosts, the Native devkitPPC path, and hardware
 separately. A green Windows/macOS build does not establish console execution.
 
-Publishing is automatic after merges to `main`. To publish an additional preview
+Publishing is automatic after merges to `main`. To retry publication
 from `main`, manually dispatch the workflow with `publish` enabled; the default
 manual dispatch only verifies packages. Authentication uses [NuGet trusted publishing](https://learn.microsoft.com/nuget/nuget-org/trusted-publishing)
 and GitHub OIDC; no long-lived API key secret is required.
@@ -51,8 +55,8 @@ Before the first publication:
    authorized for that owner and package scope; a GitHub username alone does
    not establish NuGet ownership.
 3. Merge the workflow changes. The resulting `main` push verifies and publishes
-   the packages automatically. Check **Actions → NuGet preview** for the result.
-   For an additional publication, use **Run workflow** on `main` with `publish`
+   the packages automatically. Check **Actions → NuGet release** for the result.
+   For a publication retry, use **Run workflow** on `main` with `publish`
    enabled.
 
 Only the publish job has `id-token: write`. It remains gated on successful
@@ -71,13 +75,7 @@ NuGet username, policy owner/scope, workflow filename and environment name.
 Actual token exchange must be verified in an authorized publication run; do not
 publish packages merely to test authentication.
 
-A partial upload should be investigated; do not overwrite versions or silently
-skip conflicts. Retry only missing packages after reviewing what nuget.org
-accepted, or issue a new preview version.
-
-For a stable release, update the default version, test locally with
-`python3 eng/pack.py --version X.Y.Z`, validate the consumers and release matrix,
-and review package contents/licenses before an explicitly authorized publication.
-The preview workflow intentionally does not publish stable versions. Package
-owners, trusted-publishing policies, protected-environment settings, NuGet ingestion, and actual
-publication cannot be proven by local packaging tests.
+For a partial upload, check which packages NuGet accepted before rerunning
+the same commit. The publishing step skips duplicate versions. To change
+package contents, merge a new commit. Test local packages with
+`python3 eng/pack.py --include-tools --version X.Y.Z` before publication.

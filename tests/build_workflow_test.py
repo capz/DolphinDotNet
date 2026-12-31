@@ -190,10 +190,13 @@ with tempfile.TemporaryDirectory(prefix="dnd workflow & ") as temp:
     elf.write_bytes(b"old output")
     debug_map = work / "Pong.dnd-debug.json"
     debug_map.write_text('{"stale": true}')
+    report = elf.with_suffix(".dnd-report.txt")
+    report.write_text("stale report")
     output = call("build", "--assembly", assembly, "--compiler", assembly,
                   "--native-directory", work / "obj/native", "--dol", dol, "--elf", elf,
                   "--run-config", config, "--backend", "Invalid", expected=1)
     assert not dol.exists() and not elf.exists() and not config.exists() and not debug_map.exists()
+    assert not report.exists()
     output = call("build", "--assembly", assembly, "--compiler", assembly,
                   "--native-directory", work / "fresh/native", "--dol", work / "fresh/Pong.dol",
                   "--elf", work / "fresh/Pong.elf", "--run-config", work / "fresh/run.json",
@@ -237,7 +240,21 @@ with tempfile.TemporaryDirectory(prefix="dnd workflow & ") as temp:
         output=call(*build_args,'--managed-heap-bytes',invalid_heap,env=tool_env,expected=1)
         assert 'aligned to 32 bytes' in output, output
     heap_capture=work/'native-arguments.json'
-    call(*build_args,'--managed-heap-bytes','1048576',env={**tool_env,'DND_PROBE_NATIVE_OUTPUT':str(heap_capture)})
+    bundle_capture = work / "compiler-arguments.json"
+    extension = work / "main.c"
+    header = work / "extension.h"
+    extension.write_text('#include "extension.h"\nint extension(void) { return VALUE; }\n')
+    header.write_text("#define VALUE 42\n")
+    output = call(*build_args, '--managed-heap-bytes', '1048576', '--native-features', 'storage,aram',
+                  '--native-sources', f'{extension}|{header}',
+                  env={**tool_env, 'DND_PROBE_NATIVE_OUTPUT': str(heap_capture),
+                       'DND_PROBE_BUNDLE_OUTPUT': str(bundle_capture)})
+    assert report.read_bytes() == b'probe build report\n' and str(report) in output
+    compiler_args = json.loads(bundle_capture.read_text())
+    assert compiler_args[compiler_args.index('--native-features') + 1] == 'storage,aram'
+    assert (native / 'source/main.c').read_text() == '/* runtime */'
+    assert (native / 'source/dnd_extension_main.c').read_bytes() == extension.read_bytes()
+    assert (native / 'source/extension.h').read_bytes() == header.read_bytes()
     assert json.loads(heap_capture.read_text())[-1]=='make -j2 DND_MANAGED_HEAP_BYTES=1048576 DND_MODEL_PACKAGE_COMPACTION=0'
     mode_capture=heap_capture.with_name('model-compaction.json')
     call(*build_args,'--model-package-compaction','true',env={**tool_env,'DND_PROBE_NATIVE_OUTPUT':str(mode_capture)})
@@ -279,12 +296,16 @@ with tempfile.TemporaryDirectory(prefix="dnd workflow & ") as temp:
             locked.chmod(0o700)
     call(*build_args, env=tool_env)
     assert marker.exists() and not locked.exists(), "Cleanup must be retryable"
+    assert not (native / 'source/dnd_extension_main.c').exists()
+    assert not (native / 'source/extension.h').exists()
+    assert extension.exists() and header.exists()
     # Preserve the guard against deleting arbitrary, unowned directories.
     marker.unlink()
     sentinel = native / "keep.txt"
     sentinel.write_text("not owned")
     output = call(*build_args, env=tool_env, expected=1)
     assert "unowned native work directory" in output and sentinel.exists()
+    assert not report.exists()
     # Explicit SDK imports also work outside the repository and with spaces/&.
     project = work / "app"
     project.mkdir()
@@ -330,7 +351,8 @@ with tempfile.TemporaryDirectory(prefix="dnd workflow & ") as temp:
     assert b'\r\n' in shell.read_bytes()
     bundle = work / "CRLF bundle"
     result = subprocess.run([dotnet, str(packaged_compiler / "DolphinDotNet.Compiler.dll"),
-                             "--bundle", str(project / "bin/Debug/net8.0/Test.dll"), str(bundle)],
+                             "--bundle", str(project / "bin/Debug/net8.0/Test.dll"), str(bundle),
+                             "--native-features", "storage"],
                             text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30)
     assert result.returncode == 0, result.stdout
     emitted_shell = (bundle / "scripts/build_exi_overlay.sh").read_bytes()

@@ -2,6 +2,7 @@ import importlib.util
 from pathlib import Path
 import struct
 import unittest
+from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location(
     "dol_sections", Path(__file__).resolve().parents[1] / "scripts/dol_sections.py")
@@ -21,6 +22,24 @@ def fixture(size=33, second_address=0x80003200):
 
 
 class DolSectionsTests(unittest.TestCase):
+    def test_symbol_report_only_ranks_symbols_with_explicit_sizes(self):
+        output = "8016e3a0 b __Arena1Lo\n80003100 00000010 T main\n800f9eb4 00040000 b heap\n"
+        with patch.object(dol.subprocess, "check_output", return_value=output) as nm:
+            report = dol.largest_symbols("nm", "Game.elf")
+        self.assertNotIn("--size-sort", nm.call_args.args[0])
+        self.assertNotIn("__Arena1Lo", report)
+        self.assertLess(report.index("262144 b heap"), report.index("16 T main"))
+
+    def test_memory_report_excludes_header_and_counts_bss_overlap_once(self):
+        image = fixture(33)
+        struct.pack_into('>II', image, 0xD8, 0x80003221, 256)
+        report = dol.memory_report(dol.pad(image))
+        self.assertIn("DOL file bytes: 352", report)
+        self.assertIn("Text bytes: 32", report)
+        self.assertIn("Initialized data bytes: 64", report)
+        self.assertIn("BSS bytes: 256", report)
+        self.assertIn("Static MEM1 bytes (excluding runtime allocations): 321", report)
+
     def test_padding_preserves_payload_addresses_bss_and_entry(self):
         for size in (1, 31, 32, 33, 63, 64):
             with self.subTest(size=size):

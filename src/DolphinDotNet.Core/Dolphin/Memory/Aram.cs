@@ -16,7 +16,11 @@ public sealed class AramStatistics
 }
 public static class Aram
 {
-    private static readonly Action nativePump=PumpNativeTransfers;
+    // Keep the delegate and scheduler out of synchronous ARAM initialization.
+    private static class TransferDriver
+    {
+        internal static readonly Action Pump=PumpNativeTransfers;
+    }
     private static bool nativePumpQueued;
     private static int nativePumpFailures;
     /// <summary>Dispatch failures fall back to owner polling; no DMA ownership is released early.</summary>
@@ -28,7 +32,7 @@ public static class Aram
     {
         if(nativePumpQueued||NativeAram.AramBrokerStat(1)==0)return;
         nativePumpQueued=true;
-        try{Scheduler.PostBackground(nativePump);}
+        try{Scheduler.PostBackground(TransferDriver.Pump);}
         catch{nativePumpQueued=false;nativePumpFailures++;}
     }
     private static void PumpNativeTransfers()
@@ -36,7 +40,7 @@ public static class Aram
         try
         {
             if(NativeAram.AramBrokerService()==0){nativePumpQueued=false;return;}
-            Scheduler.PostBackground(nativePump);
+            Scheduler.PostBackground(TransferDriver.Pump);
         }
         catch{nativePumpQueued=false;nativePumpFailures++;}
     }

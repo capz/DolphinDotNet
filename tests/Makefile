@@ -9,6 +9,18 @@ CFLAGS ?= -std=c11 -Wall -Wextra -Werror -I../include
 
 .PHONY: test clean
 test: card_blocks_test launch_context_test
+test: native_main_failure_test native_main_minimal_test native_main_handoff_test audio_pcm_test card_only_test
+
+native_main_minimal_test: NATIVE_FLAGS = -DDND_SELECTIVE_RUNTIME
+native_main_handoff_test: NATIVE_FLAGS = -DDND_SELECTIVE_RUNTIME -DDND_FEATURE_DOL -DDND_FEATURE_CARD -DDND_FEATURE_NETWORK -DDND_NO_AUTONETWORK
+native_main_failure_test native_main_minimal_test native_main_handoff_test: native_main_failure_test.c ../source/main.c ../include/dnd_runtime_features.h
+	$(CC) $(CFLAGS) $(NATIVE_FLAGS) $< -o $@
+
+audio_pcm_test: audio_native_test.c ../source/audio.c ../include/dnd_runtime_features.h
+	$(CC) $(CFLAGS) -D_DARWIN_C_SOURCE -DDND_SELECTIVE_RUNTIME -DDND_FEATURE_AUDIO $< ../source/audio.c -lm -o $@
+
+card_only_test: card_only_test.c ../source/storage.c ../source/managed_runtime.c ../include/dnd_runtime_features.h
+	$(CC) $(CFLAGS) -DDND_SELECTIVE_RUNTIME -DDND_FEATURE_CARD $(filter %.c,$^) -o $@
 
 launch_context_test: launch_context_test.c ../source/launch.c ../include/dnd_launch.h
 	$(CC) $(CFLAGS) $< -o $@
@@ -111,6 +123,11 @@ test: card_manager_test mesh_streams_test display_mode_test graphics_resource_bo
 	./disc_mount_test
 	./dol_test
 	./launch_context_test
+	./native_main_failure_test
+	./native_main_minimal_test
+	./native_main_handoff_test
+	./audio_pcm_test
+	./card_only_test
 
 platform_font_test: platform_font_test.c ../source/platform_font.c ../source/platform_font_pages.c ../source/draw_resources.c ../include/dnd_platform_font.h ../include/dnd_platform_font_pages.h platform_font_stub/ogc/system.h
 	$(CC) $(CFLAGS) -DDND_PLATFORM_FONT_TEST -Iplatform_font_stub -ffunction-sections -fdata-sections $(filter %.c,$^) $(GC_LDFLAGS) -lm -o $@
@@ -212,6 +229,7 @@ texture_reuse_test: texture_reuse_test.c ../source/draw_resources.c
 	$(CC) $(CFLAGS) -ffunction-sections -fdata-sections $^ $(CRC_DEAD_STRIP) -lm -o $@
 
 clean:
+	rm -f native_main_failure_test native_main_minimal_test native_main_handoff_test audio_pcm_test card_only_test
 	rm -f card_blocks_test
 	rm -f raw_move_codec_test
 	rm -f raw_move_test

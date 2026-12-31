@@ -1,5 +1,7 @@
-/* cc -std=c11 -Wall -Wextra -Werror -Iinclude tests/native_main_failure_test.c -o /tmp/dnd-main-test */
+/* Also compile with -DDND_SELECTIVE_RUNTIME and subsets of DND_FEATURE_*.
+ * The link must succeed without stubs for unselected modules. */
 #include <assert.h>
+#include <setjmp.h>
 #include <stdio.h>
 #include <string.h>
 #define main dnd_native_main
@@ -8,7 +10,8 @@
 
 static jmp_buf stopped;
 static intptr_t entry_result;
-static bool pending, waited, reset, finished_ok;
+static bool pending, waited, reset;
+static char cleanup[64];
 static char output[2048];
 const DndType DND_TYPE_EXCEPTION = { .name="System.Exception" };
 static DndException error = { .object={ .type=&DND_TYPE_EXCEPTION } };
@@ -16,14 +19,30 @@ static DndException error = { .object={ .type=&DND_TYPE_EXCEPTION } };
 void dnd_platform_init(void) {}
 void dnd_managed_heap_init(DndManagedHeap *h,void *m,size_t n) {(void)h;(void)m;(void)n;}
 intptr_t dnd_aot_entry(DndManagedHeap *h) {(void)h;return entry_result;}
-void dnd_audio_shutdown(void) {}
+#ifdef DND_PLATFORM_AUDIO
+void dnd_platform_player_shutdown(void) {strcat(cleanup,"ipl ");}
+#endif
+#ifdef DND_FEATURE_AUDIO
+void dnd_audio_shutdown(void) {strcat(cleanup,"audio ");}
+#endif
+#ifdef DND_FEATURE_CARD_MANAGER
+void dnd_cmgr_shutdown(void) {strcat(cleanup,"cards ");}
+#endif
+#if defined(DND_FEATURE_NETWORK) && !defined(DND_NO_AUTONETWORK)
 int dnd_network_init(void) {return -1;}
 int dnd_net_status(void) {return -1;}
-int dnd_net_stop(void) {return 0;}
-void dnd_input_shutdown(void) {}
-void dnd_storage_shutdown(void) {}
-bool dnd_dol_pending(void) {return false;}
-void dnd_dol_finish(bool success) {finished_ok=success;}
+#endif
+#ifdef DND_FEATURE_DOL
+void dnd_input_shutdown(void) {strcat(cleanup,"input ");}
+#ifdef DND_FEATURE_NETWORK
+int dnd_net_stop(void) {strcat(cleanup,"network ");return 0;}
+#endif
+#ifdef DND_FEATURE_CARD
+void dnd_storage_shutdown(void) {strcat(cleanup,"storage ");}
+#endif
+bool dnd_dol_pending(void) {return true;}
+void dnd_dol_finish(bool success) {strcat(cleanup,success?"launch":"cancel");}
+#endif
 bool dnd_exception_pending(void) {return pending;}
 const char *dnd_exception_message(void) {return "Managed heap exhausted.";}
 DndObject *dnd_exception_object(void) {return &error.object;}
@@ -42,18 +61,47 @@ void dnd_platform_wait_forever(void) {
 }
 static void run(int result,bool exception) {
     entry_result=result;pending=exception;
-    waited=reset=finished_ok=false;output[0]=0;
-    if(setjmp(stopped)==0)assert(dnd_native_main()==0);
+    waited=reset=false;output[0]=cleanup[0]=0;
+    if(setjmp(stopped)==0)assert(dnd_native_main(0,NULL)==0);
+    char expected[sizeof(cleanup)]="";
+#ifdef DND_PLATFORM_AUDIO
+    strcat(expected,"ipl ");
+#endif
+#ifdef DND_FEATURE_AUDIO
+    strcat(expected,"audio ");
+#endif
+#ifdef DND_FEATURE_CARD_MANAGER
+    strcat(expected,"cards ");
+#endif
+#ifdef DND_FEATURE_DOL
+    if(result||exception) strcat(expected,"cancel");
+    else {
+        strcat(expected,"input ");
+#ifdef DND_FEATURE_NETWORK
+        strcat(expected,"network ");
+#endif
+#ifdef DND_FEATURE_CARD
+        strcat(expected,"storage ");
+#endif
+        strcat(expected,"launch");
+    }
+#endif
+    assert(!strcmp(cleanup,expected));
 }
 int main(void) {
     run(0,false);
-    assert(!waited && !reset && finished_ok);
+    assert(!waited && !reset);
     assert(strstr(output,"MANAGED MAIN: OK"));
+#if defined(DND_FEATURE_NETWORK) && !defined(DND_NO_AUTONETWORK)
+    assert(strstr(output,"NETWORK: UNAVAILABLE"));
+#else
+    assert(!strstr(output,"NETWORK:"));
+#endif
     run(1,false);
-    assert(waited && !finished_ok);
+    assert(waited);
     assert(strstr(output,"MANAGED MAIN: FAILED"));
     run(0,true);
-    assert(waited && !finished_ok);
+    assert(waited);
     assert(strstr(output,"Managed heap exhausted."));
     /* Managed exception messages are UTF-16 and must not require allocation. */
     struct {DndObject object;uint32_t length;uint16_t chars[100];} message={0};

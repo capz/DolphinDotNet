@@ -1,11 +1,14 @@
 #define _POSIX_C_SOURCE 200809L
+#include "dnd_runtime_features.h"
 #include "dnd_storage.h"
 #include "dnd_card_transaction.h"
+#ifdef DND_FEATURE_STORAGE
 #include "dnd_contiguous_write.h"
 #include "dnd_file_optimize.h"
 #ifdef DND_GAMECUBE_STORAGE
 #include <fat.h>
 #include "dnd_fst.h"
+#endif
 #endif
 #include <dirent.h>
 #include <errno.h>
@@ -18,6 +21,7 @@
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <unistd.h>
+#ifdef DND_FEATURE_STORAGE
 #include <stdatomic.h>
 #include <time.h>
 #ifdef DND_GAMECUBE_STORAGE
@@ -41,11 +45,23 @@ static void storage_barrier(void) {
         if(dnd_async_wait_external)dnd_async_wait_external();
     }
 }
+#else
+/* Only filesystem asset reads release the execution gate during I/O. */
+static void storage_barrier(void) {}
+#endif
 
 #define PATH_CAP 1024
-#define HANDLE_CAP 32
+#if defined(DND_FEATURE_STORAGE) || !defined(DND_GAMECUBE_STORAGE)
 static const char *prefixes[DND_DEVICE_COUNT] = {"carda", "cardb", "sd", "dvd", "mca", "mcb", "gcloader", "fldrv", "wkf", "fdffs"};
+#endif
 static bool mounted[DND_DEVICE_COUNT];
+static unsigned card_users[2];
+static int card_sessions[2],next_card_session=1;
+#ifndef DND_GAMECUBE_STORAGE
+static char roots[DND_DEVICE_COUNT][PATH_CAP];
+#endif
+#ifdef DND_FEATURE_STORAGE
+#define HANDLE_CAP 32
 static void mount_record_success(int device,const DndMountConfiguration *configuration);
 static void mount_record_failure(int device,int error);
 static void mount_record_unmounted(int device);
@@ -83,11 +99,6 @@ void dnd_storage_auto_defrag_set_min_size(int minimum) {
 }
 /* Keep backing mounted while its ISO is presented through dvd:/ */
 static int iso_source_device = -1;
-static unsigned card_users[2];
-static int card_sessions[2],next_card_session=1;
-#ifndef DND_GAMECUBE_STORAGE
-static char roots[DND_DEVICE_COUNT][PATH_CAP];
-#endif
 static char cwd[PATH_CAP] = "sd:/";
 typedef struct {
   int token, fd, access, share, device;
@@ -116,6 +127,7 @@ static void contiguous_root(int d,char path[PATH_CAP]) {
   strcpy(path,roots[d]);
 #endif
 }
+#endif
 
 #ifdef DND_GAMECUBE_STORAGE
 bool dnd_gc_mount(int device);
@@ -141,7 +153,9 @@ int dnd_gc_card_entries(int device, char names[127][33]);
 int dnd_gc_contiguous_extents(int device,const char *path,unsigned *extents);
 #endif
 static void fail(int error, const char *message) {
+#ifdef DND_FEATURE_STORAGE
   if(error==ENODEV || error==EIO)mount_check_io(error);
+#endif
   DndExceptionKind kind = DND_EXCEPTION_IO;
   if (error == ENOENT)
     kind = DND_EXCEPTION_FILE_NOT_FOUND;
@@ -204,6 +218,7 @@ static bool utf8(DndString *s, char out[PATH_CAP]) {
   out[n] = 0;
   return true;
 }
+#ifdef DND_FEATURE_STORAGE
 static int device_name(const char *s, size_t len) {
   for (int i = 0; i < DND_DEVICE_COUNT; i++)
     if (strlen(prefixes[i]) == len && !strncmp(s, prefixes[i], len))
@@ -316,6 +331,7 @@ static int resolve(DndString *path, char canonical[PATH_CAP],
 #endif
   return device;
 }
+#endif
 static bool valid_device(int d) {
   if (d < 0 || d >= DND_DEVICE_COUNT) {
     fail(EINVAL, "Invalid device.");
@@ -325,6 +341,7 @@ static bool valid_device(int d) {
 }
 bool dnd_storage_is_mounted(int d) {
   storage_barrier(); return valid_device(d) && mounted[d]; }
+#ifdef DND_FEATURE_STORAGE
 int dnd_storage_mounted_media(int d) {
   storage_barrier();
   if (!valid_device(d) || !mounted[d] || (d > 2 && d < 6))
@@ -507,10 +524,12 @@ static bool busy(const char *path) {
       return true;
   return false;
 }
+#endif
 void dnd_storage_unmount(int d) {
   storage_barrier();
   if (!valid_device(d) || !mounted[d])
     return;
+#ifdef DND_FEATURE_STORAGE
   if(contiguous_tokens[d]) {
     fail(EBUSY,"Volume has an unfinished contiguous file write.");
     return;
@@ -519,12 +538,14 @@ void dnd_storage_unmount(int d) {
     fail(EBUSY, "Unmount the ISO-backed dvd volume before its source.");
     return;
   }
+#endif
   if ((d == 4 || d == 5) && card_users[d - 4] > 1) {
     card_users[d - 4]--;
     return;
   }
   if (d == 4 || d == 5)
     card_users[d - 4] = 0;
+#ifdef DND_FEATURE_STORAGE
   for (int i = 0; i < HANDLE_CAP; i++)
     if ((files[i].token && files[i].fd>=0 &&
          !strncmp(files[i].path, prefixes[d], strlen(prefixes[d]))) ||
@@ -533,18 +554,25 @@ void dnd_storage_unmount(int d) {
       fail(EBUSY, "Volume has open handles.");
       return;
     }
+#endif
 #ifdef DND_GAMECUBE_STORAGE
   if(!dnd_gc_storage_unmount(d)) {
-    mount_record_failure(d,EIO);fail(EIO,"Filesystem backend could not unmount.");return;
+#ifdef DND_FEATURE_STORAGE
+    mount_record_failure(d,EIO);
+#endif
+    fail(EIO,"Filesystem backend could not unmount.");return;
   }
 #endif
   mounted[d] = false;
   if(d==4||d==5)card_sessions[d-4]=0;
+#ifdef DND_FEATURE_STORAGE
   mount_record_unmounted(d);
   if (d == 3) iso_source_device = -1;
+#endif
 }
 void dnd_storage_shutdown(void) {
   storage_barrier();
+#ifdef DND_FEATURE_STORAGE
   for(int d=0;d < DND_DEVICE_COUNT;d++) {
     if(contiguous_tokens[d]) {
       dnd_contiguous_abort(&contiguous_writers[d]);
@@ -557,9 +585,11 @@ void dnd_storage_shutdown(void) {
   }
   /* The ISO-backed dvd volume owns a file on another mounted device. */
   dnd_storage_unmount(3);
+#endif
   card_users[0] = card_users[1] = 0;
   for (int d = 0; d < DND_DEVICE_COUNT; d++) dnd_storage_unmount(d);
 }
+#ifdef DND_FEATURE_STORAGE
 DndString *dnd_fs_full_path(DndManagedHeap *heap, DndString *path) {
   storage_barrier();
   char raw[PATH_CAP], out[PATH_CAP];
@@ -794,6 +824,7 @@ int dnd_fs_open(DndString *path, int mode, int access, int share) {
   }
   return files[slot].token;
 }
+#endif
 static bool range(DndArray *a, int offset, int count) {
   if (!a) {
     dnd_exception_throw(DND_EXCEPTION_ARGUMENT_NULL, "Buffer is null.");
@@ -812,6 +843,7 @@ static bool range(DndArray *a, int offset, int count) {
   }
   return true;
 }
+#ifdef DND_FEATURE_STORAGE
 int dnd_fs_read(int token, DndArray *data, int offset, int count) {
   storage_barrier();
   FileHandle *h = handle(token);
@@ -1504,6 +1536,7 @@ void dnd_fs_setcwd(DndString *path) {
   strcpy(cwd, canonical);
 }
 
+#endif
 static char card_game[2][5], card_company[2][3];
 static bool card_current(int d) {
   if(d<4||d>5||!mounted[d]||card_sessions[d-4]<=0)return false;
@@ -1920,6 +1953,7 @@ DndArray *dnd_card_entries(DndManagedHeap *heap, int d) {
   return result;
 }
 
+#ifdef DND_FEATURE_STORAGE
 /* One bounded logical read; only OS/backend I/O and native memory while detached.
  * All other storage entry points wait before touching shared backend state.
  * The managed AssetStream owns the file until completion; close/unmount wait too. */
@@ -1982,3 +2016,4 @@ int dnd_asset_read(int token,int64_t offset,int buffer,int destination,int count
 }
 
 #include "storage_mounts.inc"
+#endif

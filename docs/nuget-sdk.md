@@ -12,7 +12,7 @@ Docker, or devkitPPC. No repository checkout is required by consumers.
 ## Start a project
 
 ```sh
-dotnet new install DolphinDotNet.Templates::0.1.0-preview.1
+dotnet new install DolphinDotNet.Templates::0.2.0
 dotnet new gamecube-game -n MyGame
 cd MyGame
 dotnet build -c Release
@@ -22,15 +22,15 @@ dotnet run -c Release --no-build --launch-profile 'Dolphin Play'
 `gamecube` is the minimal game entry point; `gamecube-game` provides the same
 ready-to-run frame loop. `gamecube-lib` creates a managed library with native
 compilation disabled by its `OutputType=Library`. Reference libraries normally
-using `ProjectReference` or `PackageReference`. To use another preview, install
+using `ProjectReference` or `PackageReference`. To use another release, install
 that template package version; the generated SDK and GameCube versions match it.
 Existing projects can upgrade both references explicitly:
 
 ```xml
-<Project Sdk="DolphinDotNet.Sdk/0.1.0-preview.1">
+<Project Sdk="DolphinDotNet.Sdk/0.2.0">
   <PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="DolphinDotNet.GameCube" Version="0.1.0-preview.1" />
+    <PackageReference Include="DolphinDotNet.GameCube" Version="0.2.0" />
   </ItemGroup>
 </Project>
 ```
@@ -58,7 +58,7 @@ For local packages, add an absolute local feed to `NuGet.Config` in the project
 parent **before** creating/evaluating the SDK project. Keep nuget.org available
 for framework dependencies. The NuGet MSBuild SDK resolver reads these sources.
 Alternatively pin `msbuild-sdks.DolphinDotNet.Sdk` in `global.json` and use an
-unversioned SDK name. `eng/pack.py --version 0.1.0-preview.2` creates all four
+unversioned SDK name. `eng/pack.py --version 0.3.0` creates all four
 packages in `out/packages`; it never uploads them. It rewrites template versions
 in temporary staging, preserving the checkout. Pack with the .NET 8 or .NET 11 SDK.
 
@@ -145,6 +145,32 @@ packages. They are optional and do not participate in the GameCube runtime
 assembly graph. See their tool READMEs for conversion commands/dependencies.
 Dependency packages without PDBs compile in Debug but have no source/locals
 mapping; supplied symbols are validated and entry-project symbols are required.
+
+### Selecting native features
+
+GameCube builds automatically select native modules from reachable operations.
+Existing managed games keep the same SDK and GameCube references. Build in Release
+and open `bin/Release/net8.0/MyGame.dnd-report.txt` beside the DOL to see why
+modules were selected, their source files, and the final DOL and BSS sizes.
+
+For custom C extensions, declare any native dependencies that managed code does
+not call directly. The following example adds ARAM and file-backed audio.
+
+```xml
+<PropertyGroup>
+  <DndNativeFeatures>aram,audio-files</DndNativeFeatures>
+</PropertyGroup>
+<ItemGroup>
+  <DndNativeSource Include="native/mixer.c;native/mixer.h" />
+</ItemGroup>
+```
+
+Files are copied into a single generated source directory. C filenames receive
+a `dnd_extension_` prefix. Use unique basenames containing only ASCII letters,
+digits, periods, underscores and hyphens. Keep local header includes relative to
+the copied files. Use `<DndNativeFeatures>full</DndNativeFeatures>` to retain the
+legacy native layout during migration. See [GameCube feature selection](standalone-native-builds.md#gamecube-feature-selection)
+for the feature names, automatic dependencies and report details.
 
 ### Managed heap budget
 

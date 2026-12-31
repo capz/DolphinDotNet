@@ -1,4 +1,5 @@
 #include "dnd_hardware.h"
+#include "dnd_runtime_features.h"
 #include "dnd_input.h"
 #include "dnd_storage.h"
 #ifdef DND_GAMECUBE_STORAGE
@@ -30,6 +31,15 @@ static int media(int kind,int port) {
     if (kind==8) return 6; /* GC Loader */
     return -1;
 }
+/* Storage and memory cards share the same mount table. */
+static bool mounted(int device) {
+#ifdef DND_FEATURE_CARD
+    return dnd_storage_is_mounted(device);
+#else
+    (void)device;
+    return false;
+#endif
+}
 static int sd_probe(int index) {
     DISC_INTERFACE *disc = index==0 ? get_io_gcsda() :
                            index==1 ? get_io_gcsdb() : get_io_gcsd2();
@@ -58,7 +68,7 @@ int dnd_hardware_probe(int kind,int port,int extended) {
     if (kind==2 && extended) {
         /* A cached mount is not physical presence: CARD_ProbeEx starts with
          * EXI_ProbeEx, including for an attached card. Do not reset or mount it. */
-        if (dnd_storage_is_mounted(port-4)) return BUSY; /* Slot owned by SD. */
+        if (mounted(port-4)) return BUSY; /* Slot owned by SD. */
         s32 blocks=0,sector=0;
         int rc=CARD_ProbeEx(port-4,&blocks,&sector);
         if (rc>=0) return PRESENT;
@@ -67,9 +77,9 @@ int dnd_hardware_probe(int kind,int port,int extended) {
         return UNKNOWN;
     }
     int m=media(kind,port);
-    if (m>=0 && dnd_storage_is_mounted(m)) return PRESENT;
-    if (kind==2 && dnd_storage_is_mounted(port-4)) return BUSY;
-    if (kind==3 && dnd_storage_is_mounted(port)) return BUSY;
+    if (m>=0 && mounted(m)) return PRESENT;
+    if (kind==2 && mounted(port-4)) return BUSY;
+    if (kind==3 && mounted(port)) return BUSY;
     if (!extended) return UNKNOWN;
     if (kind==3 || kind==4) return sd_probe(m);
     if (kind==5 || kind==6) {
@@ -81,7 +91,7 @@ int dnd_hardware_probe(int kind,int port,int extended) {
         return UNKNOWN;
     }
     if (kind==7) {
-        if (dnd_storage_is_mounted(6)) return BUSY;
+        if (mounted(6)) return BUSY;
         int status=DVD_CheckDisk();
         return status>0?PRESENT:status==0?ABSENT:UNKNOWN;
     }

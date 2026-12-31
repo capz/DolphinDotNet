@@ -3,6 +3,7 @@
 #include "dnd_aram.h"
 #endif
 #include "dnd_audio_codec.h"
+#include "dnd_runtime_features.h"
 #include "dnd_storage.h"
 #include <limits.h>
 #if !defined(__APPLE__)
@@ -27,15 +28,20 @@ static void *audio_memalign(size_t alignment,size_t bytes) {
 enum { CLIPS = 16, VOICES = 32, MAX_PCM_BYTES = 16 * 1024 * 1024 };
 typedef struct MenuPreparation MenuPreparation;
 typedef struct {
-  int token, file, ready;
-  unsigned length, position, format, rate;
+  int token, ready;
+  unsigned length, format, rate;
   uint8_t *pcm;
 #ifdef DND_ARAM_MUSIC
   int aram_token;
   unsigned aram_address;
 #endif
-  int encoded, auxiliary_file, input_index, parsed;
-  unsigned input_size[2], input_position[2], requested_format, entry, budget;
+#ifdef DND_FEATURE_AUDIO_FILES
+  int file, auxiliary_file, input_index;
+  unsigned position, input_position[2];
+#endif
+#ifdef DND_FEATURE_AUDIO_CODECS
+  int encoded, parsed;
+  unsigned input_size[2], requested_format, entry, budget;
   uint8_t *input[2];
   DndAudioSource source;
   DndAudioDecoder *validation;
@@ -43,6 +49,7 @@ typedef struct {
   unsigned preparation_peak;
   struct SoundBankData *bank;
   struct BankPlayer *players;
+#endif
 } Clip;
 typedef struct {
   int token, clip;
@@ -53,13 +60,12 @@ static Clip clips[CLIPS];
 static Voice voices[VOICES];
 static int next_clip = 1, next_voice = 1, initialized;
 
-static uint16_t le16(const uint8_t *p) {
-  return (uint16_t)(p[0] | ((uint16_t)p[1] << 8));
-}
+#ifdef DND_FEATURE_AUDIO_CODECS
 static uint32_t le32(const uint8_t *p) {
   return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) |
          ((uint32_t)p[3] << 24);
 }
+#endif
 static Clip *find_clip(int token) {
   for (int i = 0; i < CLIPS; i++)
     if (token && clips[i].token == token)
@@ -71,6 +77,10 @@ static Voice *find_voice(int token) {
     if (token && voices[i].token == token)
       return &voices[i];
   return NULL;
+}
+#ifdef DND_FEATURE_AUDIO_FILES
+static uint16_t le16(const uint8_t *p) {
+  return (uint16_t)(p[0] | ((uint16_t)p[1] << 8));
 }
 static bool read_exact(int file, uint8_t *out, unsigned count) {
   unsigned done = 0;
@@ -127,6 +137,8 @@ static bool wav_header(int file, int64_t length, unsigned *offset,
   }
   return false;
 }
+#endif
+#ifdef DND_FEATURE_AUDIO_CODECS
 #include "audio_formats.inc"
 #include "audio_bank.inc"
 bool dnd_audio_source_parse_memory(DndAudioSource *s,const uint8_t *header,
@@ -145,6 +157,7 @@ void dnd_audio_source_dispose(DndAudioSource *s) {
   free(s->span);memset(s,0,sizeof(*s));
 }
 #include "audio_menu.inc"
+#endif
 
 int dnd_audio_init(void) {
   if (!initialized) {
@@ -153,6 +166,7 @@ int dnd_audio_init(void) {
   }
   return 1;
 }
+#ifdef DND_FEATURE_AUDIO_FILES
 static int prepare_wav(Clip *c, int64_t total, unsigned budget) {
   unsigned offset = 0, size = 0, format = 0, rate = 0;
   if (total < 44 || total > INT_MAX ||
@@ -270,6 +284,8 @@ int dnd_audio_begin_source(DndString *path, DndString *body, int format,
   }
   return c->token;
 }
+#endif
+#ifdef DND_FEATURE_AUDIO_CODECS
 int dnd_audio_begin_memory(DndArray *header,DndArray *body,int format,int entry,int budget) {
   if (!header || header->elements_are_references || header->element_size != 1 ||
       !header->length || (body && (body->elements_are_references || body->element_size != 1)) ||
@@ -285,7 +301,10 @@ int dnd_audio_begin_memory(DndArray *header,DndArray *body,int format,int entry,
   for(int i=0;i<CLIPS;i++)if(!clips[i].token){c=&clips[i];break;}
   if(!c)return 0;
   memset(c,0,sizeof(*c));
-  c->token=next_clip++;c->encoded=1;c->input_index=2;
+  c->token=next_clip++;c->encoded=1;
+#ifdef DND_FEATURE_AUDIO_FILES
+  c->input_index=2; /* Both inputs are already in memory. */
+#endif
   c->requested_format=(unsigned)format;c->entry=(unsigned)entry;c->budget=(unsigned)budget;
   c->input_size[0]=head;c->input_size[1]=extra;
   c->input[0]=malloc(head);
@@ -296,6 +315,7 @@ int dnd_audio_begin_memory(DndArray *header,DndArray *body,int format,int entry,
   return c->token;
 }
 static int audio_encoded_step(Clip *c) {
+#ifdef DND_FEATURE_AUDIO_FILES
   if (c->input_index < 2) {
     unsigned i = (unsigned)c->input_index;
     if (c->input_position[i] < c->input_size[i]) {
@@ -318,6 +338,7 @@ static int audio_encoded_step(Clip *c) {
     c->input_index++;
     return 0;
   }
+#endif
   if (!c->parsed) {
     if (!c->validation) {
       c->validation = malloc(sizeof(*c->validation));
@@ -365,6 +386,7 @@ static int audio_encoded_step(Clip *c) {
   c->ready = 1;
   return 1;
 }
+#endif
 #ifdef DND_ARAM_MUSIC
 int dnd_audio_aram_create_pcm8(int token, int length, int rate) {
   if (length <= 0 || length > MAX_PCM_BYTES - 32 || rate < 8000 ||
@@ -410,7 +432,6 @@ int dnd_audio_create_pcm8(DndArray *samples, int rate) {
     pcm[i] = (uint8_t)dnd_array_load_scalar(samples, i, 1, false);
   int token = next_clip++;
   clips[slot] = (Clip){.token = token,
-                       .file = 0,
                        .ready = 1,
                        .length = size,
                        .format = 4,
@@ -424,6 +445,7 @@ int dnd_audio_step(int token) {
     return -1;
   if (c->ready)
     return 1;
+#ifdef DND_FEATURE_AUDIO_CODECS
   if (c->menu)
     return audio_menu_step(c);
   if (c->encoded) {
@@ -434,6 +456,8 @@ int dnd_audio_step(int token) {
     }
     return status;
   }
+#endif
+#ifdef DND_FEATURE_AUDIO_FILES
   unsigned remain = c->length - c->position;
   unsigned count = remain > 4096 ? 4096 : remain;
   int got = dnd_fs_read_native(c->file, c->pcm + c->position, (int)count);
@@ -453,11 +477,16 @@ int dnd_audio_step(int token) {
     }
   c->ready = 1;
   return 1;
+#else
+  /* In-memory PCM is already ready. Only a file-backed WAV can reach here. */
+  return -1;
+#endif
 }
 int dnd_audio_stat(int token, int kind) {
   Clip *c = find_clip(token);
   if (!c)
     return -1;
+#ifdef DND_FEATURE_AUDIO_CODECS
   unsigned validation = c->validation ? sizeof(*c->validation) : 0;
   if (kind == 8 && c->bank)
     return (int)(c->input_size[0] + sizeof(*c->bank) + validation +
@@ -486,6 +515,20 @@ int dnd_audio_stat(int token, int kind) {
          : kind == 10 ? (int)c->preparation_peak
          : kind == 9 ? c->encoded
                      : -1;
+#else
+  unsigned channels = (c->format & 1u) ? 2 : 1;
+  switch (kind) {
+  case 0: return c->ready;
+  case 1: return (int)c->length;
+  case 2: return (int)c->rate;
+  case 3: return (int)channels;
+  case 4:
+  case 7: return (int)(c->length / (channels * ((c->format & 2u) ? 2 : 1)));
+  case 8: return (int)((c->length + 31u) & ~31u);
+  case 5: case 6: case 9: case 10: return 0;
+  default: return -1;
+  }
+#endif
 }
 static void stop_slot(int i) {
   if (!voices[i].token)
@@ -501,10 +544,13 @@ int dnd_audio_dispose(int token) {
   for (int i = 0; i < VOICES; i++)
     if (voices[i].clip == token)
       stop_slot(i);
+#ifdef DND_FEATURE_AUDIO_FILES
   if (c->file)
     dnd_fs_close(c->file);
   if (c->auxiliary_file)
     dnd_fs_close(c->auxiliary_file);
+#endif
+#ifdef DND_FEATURE_AUDIO_CODECS
   free(c->input[0]);
   free(c->input[1]);
   free(c->validation);
@@ -518,15 +564,20 @@ int dnd_audio_dispose(int token) {
 #ifdef DND_ARAM_MUSIC
   if (c->aram_token) dnd_aram_release(c->aram_token);
 #endif
-  free(c->pcm);
   audio_menu_free(c->menu);
+#endif
+  free(c->pcm);
   memset(c, 0, sizeof(*c));
   return 0;
 }
 static int play_clip(Clip *c, int loop, unsigned start, unsigned end,
-                     float volume, float pitch, BankPlayer *player) {
+                     float volume, float pitch, struct BankPlayer *player) {
+#ifdef DND_FEATURE_AUDIO_CODECS
   if (c && c->bank && !player)
     return 0;
+#else
+  (void)start; (void)end; (void)player;
+#endif
   if (!c || !c->ready || next_voice == INT_MAX || !isfinite(volume) ||
       volume < 0 || volume > 1 || !isfinite(pitch) || pitch < 0.25f ||
       pitch > 3.0f || c->rate * pitch > 144000)
@@ -547,35 +598,48 @@ static int play_clip(Clip *c, int loop, unsigned start, unsigned end,
                                           c->length, c->rate, loop != 0, volume, pitch);
   else
 #endif
+#ifdef DND_FEATURE_AUDIO_CODECS
   if (c->encoded)
     started = dnd_audio_backend_play_encoded((unsigned)slot, player ? &player->output : &c->source,
                                               loop != 0, start, end, volume, pitch);
   else
+#endif
     started = dnd_audio_backend_play((unsigned)slot, c->pcm, c->length, c->format,
                                      c->rate, loop != 0, volume, pitch);
   if (!started)
     return 0;
   int voice = next_voice++;
   voices[slot] = (Voice){.token = voice, .clip = c->token, .rate = c->rate};
+#ifdef DND_FEATURE_AUDIO_CODECS
   if (player && !player->graph)
     voices[slot].one_shot = player;
+#endif
   return voice;
 }
 int dnd_audio_play(int token, int loop, float volume, float pitch) {
   Clip *c = find_clip(token);
-  return c ? play_clip(c, loop, c->source.loop_start, c->source.loop_end,
-                       volume, pitch, NULL)
-           : 0;
+#ifdef DND_FEATURE_AUDIO_CODECS
+  if (c && c->encoded)
+    return play_clip(c, loop, c->source.loop_start, c->source.loop_end, volume, pitch, NULL);
+#endif
+  return play_clip(c, loop, 0, 0, volume, pitch, NULL);
 }
 int dnd_audio_play_range(int token, int start, int end, float volume,
                          float pitch) {
+#ifdef DND_FEATURE_AUDIO_CODECS
   Clip *c = find_clip(token);
   if (!c || !c->ready || !c->encoded || start < 0 || end <= start ||
       (unsigned)end > c->source.samples)
     return 0;
   return play_clip(c, 1, (unsigned)start, (unsigned)end, volume, pitch, NULL);
+#else
+  (void)token; (void)start; (void)end; (void)volume; (void)pitch;
+  return 0;
+#endif
 }
+#ifdef DND_FEATURE_AUDIO_CODECS
 #include "audio_bank_api.inc"
+#endif
 int dnd_audio_voice_stat(int token) {
   Voice *v = find_voice(token);
   if (!v)

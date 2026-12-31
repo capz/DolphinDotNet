@@ -92,6 +92,13 @@ public sealed class MemoryCardManager : IDisposable
     }
     internal void SyncRevision(){Alive();revision=Check(NativeStorage.CardManagerStat(token,4));}
     public void Dispose(){if(token!=0){Alive();NativeStorage.CardManagerClose(token);token=0;}}
+    internal static int Check(int result) => MemoryCardResult.Check(result);
+}
+
+// Session checks are shared with game-scoped saves. Keep them independent of
+// the whole-card manager and its IDisposable implementation.
+internal static class MemoryCardResult
+{
     internal static int Check(int result)
     {
         if(result>=0)return result;

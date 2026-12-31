@@ -1,10 +1,16 @@
 using Dolphin.Graphics;
 using Dolphin.Input;
 
-// Build with dotnet build; launch Dolphin with dotnet run.
-while (true)
+internal static class Program
 {
-    Controller.Update();
-    GraphicsDevice.Default.BeginFrame(new Color32(12, 18, 31));
-    GraphicsDevice.Default.EndFrame();
+    private static void Main()
+    {
+        var device = GraphicsDevice.Default;
+        while (true)
+        {
+            Controller.Update();
+            device.BeginFrame(new Color32(12, 18, 31));
+            device.EndFrame();
+        }
+    }
 }

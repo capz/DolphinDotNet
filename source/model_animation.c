@@ -1,5 +1,6 @@
 #include "dnd_draw.h"
 #include "dnd_model_internal.h"
+#include "dnd_runtime_features.h"
 #include <limits.h>
 #include <math.h>
 #include <stdlib.h>
@@ -7,7 +8,7 @@
 #ifdef DND_GAMECUBE_STORAGE
 #include <gccore.h>
 #endif
-static int next_instance = 1;
+/* Transform and camera APIs share this math without owning model instances. */
 void dnd_model_identity(float m[16]) {
   memset(m, 0, 64);
   m[0] = m[5] = m[10] = m[15] = 1;
@@ -62,6 +63,8 @@ bool dnd_model_inverse(float out[16], const float m[16]) {
     }
   return true;
 }
+#ifdef DND_FEATURE_MODELS
+static int next_instance = 1;
 static bool normalize(float *q, int count) {
   float sum = 0;
   for (int i = 0; i < count; i++)
@@ -707,3 +710,4 @@ int dnd_model_node_offset(int token,int node,DndArray *values) {
   if(result<0){in->offset[node]=old;in->offset_set[node]=old_set;(void)dnd_model_evaluate(in);}
   return result;
 }
+#endif

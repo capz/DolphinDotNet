@@ -24,7 +24,7 @@ internal static class Driver
                     "  doctor [--backend Auto|Native|Docker] [--dolphin PATH] [--build-only true]\n" +
                     "  build --assembly DLL --compiler DLL --native-directory DIR --dol DOL --elf ELF --run-config JSON\n" +
                     "        [--backend Auto|Native|Docker] [--dolphin PATH] [--user-directory DIR] [--jobs N]\n" +
-                     "        [--managed-heap-bytes BYTES] [--model-package-compaction true|false] [--sample-controls true|false] [--debug-symbols true|false] [--gdb-transport Off|Tcp|UsbGecko] [--gdb-channel 0|1] [--gdb-ip IPv4] [--gdb-netmask IPv4] [--gdb-gateway IPv4] [--gdb-port PORT]\n" +
+                     "        [--native-features LIST] [--native-sources FILES] [--managed-heap-bytes BYTES] [--model-package-compaction true|false] [--sample-controls true|false] [--debug-symbols true|false] [--gdb-transport Off|Tcp|UsbGecko] [--gdb-channel 0|1] [--gdb-ip IPv4] [--gdb-netmask IPv4] [--gdb-gateway IPv4] [--gdb-port PORT]\n" +
                     "  run --config JSON [--dolphin PATH] [--gdb-port PORT]");
                 return 0;
             }
@@ -89,13 +89,11 @@ internal static class Driver
             if (args[0] is not ("build" or "doctor")) throw new ArgumentException("Unknown command: " + args[0]);
             Allow(options, args[0] == "doctor" ? ["backend", "dolphin", "build-only"] :
                 ["assembly", "compiler", "native-directory", "dol", "elf", "run-config", "backend", "dolphin", "user-directory", "jobs",
-                  "managed-heap-bytes", "model-package-compaction", "sample-controls", "debug-symbols", "gdb-transport", "gdb-channel", "gdb-ip", "gdb-netmask", "gdb-gateway", "gdb-port"]);
+                  "native-features", "native-sources", "managed-heap-bytes", "model-package-compaction", "sample-controls", "debug-symbols", "gdb-transport", "gdb-channel", "gdb-ip", "gdb-netmask", "gdb-gateway", "gdb-port"]);
+            var extraSources = Get("native-sources").Split('|', StringSplitOptions.RemoveEmptyEntries)
+                .Select(Path.GetFullPath).ToArray();
             if (!bool.TryParse(Get("model-package-compaction", "false"), out bool modelPackageCompaction))
                 throw new ArgumentException("--model-package-compaction must be true or false.");
-            int managedHeapBytes=0;
-            if(options.ContainsKey("managed-heap-bytes") &&
-                (!int.TryParse(Get("managed-heap-bytes"),out managedHeapBytes) || managedHeapBytes<262144 || managedHeapBytes>16777216 || managedHeapBytes%32!=0))
-                throw new ArgumentException("--managed-heap-bytes must be 262144..16777216 bytes, aligned to 32 bytes.");
             string? native = null, dol = null, elf = null, runConfig = null, assembly = null, compiler = null;
             if (args[0] == "build")
             {
@@ -106,15 +104,19 @@ internal static class Driver
                     throw new ArgumentException("Native outputs must use .dol and .elf extensions.");
                 foreach (var path in new[] { assembly, compiler, dol, elf, runConfig,
                     Path.ChangeExtension(elf, ".dnd-debug.json"), Path.ChangeExtension(elf, ".dnd-addresses.json"),
-                    AppContext.BaseDirectory })
+                    Path.ChangeExtension(elf, ".dnd-report.txt"), AppContext.BaseDirectory }.Concat(extraSources))
                     if (Within(native, path)) throw new ArgumentException("The native work directory must not contain inputs, tools or published outputs.");
                 // Never allow a failed native rebuild to leave an old runnable artifact.
-                foreach (var path in new[] { dol, elf, runConfig,
+                foreach (var path in new[] { dol, elf, runConfig, Path.ChangeExtension(elf, ".dnd-report.txt"),
                     Path.ChangeExtension(elf, ".dnd-debug.json"), Path.ChangeExtension(elf, ".dnd-addresses.json") })
                     try { File.Delete(path); } catch (DirectoryNotFoundException) { }
                 if (!File.Exists(assembly) || !File.Exists(compiler))
                     throw new FileNotFoundException("Managed assembly or compiler missing. Build through the sample project/solution.");
             }
+            int managedHeapBytes=0;
+            if(options.ContainsKey("managed-heap-bytes") &&
+                (!int.TryParse(Get("managed-heap-bytes"),out managedHeapBytes) || managedHeapBytes<262144 || managedHeapBytes>16777216 || managedHeapBytes%32!=0))
+                throw new ArgumentException("--managed-heap-bytes must be 262144..16777216 bytes, aligned to 32 bytes.");
             string gdbTransport = Get("gdb-transport", "Off");
             bool gdbTcp = gdbTransport.Equals("Tcp", StringComparison.OrdinalIgnoreCase);
             bool gdbUsb = gdbTransport.Equals("UsbGecko", StringComparison.OrdinalIgnoreCase);
@@ -198,6 +200,7 @@ internal static class Driver
             File.WriteAllText(marker, "DolphinDotNet generated build directory\n");
             var dotnet = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet";
             var compilerArgs = new List<string> { compiler!, "--bundle", assembly!, native! };
+            if (options.TryGetValue("native-features", out var features)) compilerArgs.AddRange(["--native-features", features]);
             if (sampleControls) compilerArgs.Add("--sample-controls");
             if (debugSymbols) compilerArgs.Add("--debug-symbols");
             if (gdbUsb) compilerArgs.AddRange(["--gdb-usb", Get("gdb-channel", "1")]);
@@ -206,6 +209,16 @@ internal static class Driver
                     "--gdb-gateway", Get("gdb-gateway"), "--gdb-port", Get("gdb-port", "2828")]);
             int result = await Run(dotnet, compilerArgs, Directory.GetCurrentDirectory());
             if (result != 0) return result;
+            foreach (var source in extraSources)
+            {
+                var name = Path.GetFileName(source);
+                if (Path.GetExtension(name) is not (".c" or ".h") ||
+                    !name.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '.' or '_' or '-'))
+                    throw new ArgumentException("Native sources must be .c or .h files with Make-safe names: " + name);
+                // Avoid collisions with reserved runtime filenames, including omitted modules.
+                if (name.EndsWith(".c", StringComparison.Ordinal)) name = "dnd_extension_" + name;
+                File.Copy(source, Path.Combine(native!, "source", name), overwrite: false);
+            }
             var makeArguments=new List<string>{"-j"+jobs};
             if(managedHeapBytes!=0)makeArguments.Add("DND_MANAGED_HEAP_BYTES="+managedHeapBytes);
             makeArguments.Add("DND_MODEL_PACKAGE_COMPACTION="+(modelPackageCompaction ? "1" : "0"));
@@ -241,6 +254,10 @@ internal static class Driver
                 throw new FileNotFoundException("Debug native build did not produce source mapping metadata.", bundleDebugMap);
             if (debugSymbols && !File.Exists(bundleAddresses))
                 throw new FileNotFoundException("Debug native build did not produce ELF address metadata.", bundleAddresses);
+            var report = Path.ChangeExtension(elf!, ".dnd-report.txt");
+            Directory.CreateDirectory(Path.GetDirectoryName(report)!);
+            File.Copy(Path.Combine(native!, "Game.dnd-report.txt"), report, true);
+            Console.WriteLine("Native build report: " + report);
             foreach (var pair in new[] { ("Game.dol", dol!), ("Game.elf", elf!) })
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(pair.Item2)!);
