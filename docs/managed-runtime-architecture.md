@@ -2,6 +2,11 @@
 
 DolphinDotNet is a closed-world AOT runtime. The compiler owns information that would normally be rediscovered by a JIT/runtime and emits compact metadata for the GameCube target.
 
+The [GameCube REL proposal](gamecube-rel-modules.md) describes how a game
+could load and release selected method bodies while keeping one managed
+runtime. See the [implementation handoff](gamecube-rel-handoff.md) for the
+compiler, linker and runtime work required.
+
 ## Layers
 
 ```
