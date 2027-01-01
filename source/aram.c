@@ -42,8 +42,12 @@ typedef struct {
  uint64_t order;
 } AramRequest;
 static AramRequest requests[REQUESTS];
-static int next_request=1,request_peak,canceled_requests;
-static uint64_t request_order,dma_read_bytes,dma_write_bytes;
+static int next_request=1;
+static uint64_t request_order;
+#ifndef DND_NO_TELEMETRY
+static int request_peak,canceled_requests;
+static uint64_t dma_read_bytes,dma_write_bytes;
+#endif
 static volatile int completed;
 #ifdef DND_GAMECUBE_STORAGE
 static ARQRequest request;
@@ -117,7 +121,9 @@ int dnd_aram_release(int token){int i=locate(token);if(i<0 || slots[i].holds<=0)
 int dnd_aram_dispose(int token){int i=locate(token);if(i<0)return -EINVAL;slots[i].closed=true;if(!slots[i].holds)memset(slots+i,0,sizeof(slots[i]));return 0;}
 static void submit(bool write){
  completed=0;
+#ifndef DND_NO_TELEMETRY
  if(write)dma_write_bytes+=transfer.size;else dma_read_bytes+=transfer.size;
+#endif
 #ifdef DND_GAMECUBE_STORAGE
  void *address=transfer.direct?transfer.native:staging;
  if(write)DCFlushRange(address,transfer.size);else DCInvalidateRange(address,transfer.size);
@@ -239,7 +245,9 @@ static bool blocked(const AramRequest *r){
 }
 static void request_done(AramRequest *r,int result){
  r->result=result;
+#ifndef DND_NO_TELEMETRY
  if(result==-ECANCELED&&canceled_requests<INT_MAX)canceled_requests++;
+#endif
 }
 /* One completion and one new bounded DMA per call. A caller polling its own
  * ticket may advance other tickets, but only that ticket's poll consumes it. */
@@ -300,7 +308,9 @@ static int request_memory(int token,int offset,void *address,int count,int write
  AramRequest *r=requests+index;
  r->token=next_request++;r->aram=token;r->offset=offset;r->memory=address;r->buffer=buffer;
  r->count=count;r->write=write!=0;r->priority=priority;r->order=++request_order;
+#ifndef DND_NO_TELEMETRY
  if(live+1>request_peak)request_peak=live+1;
+#endif
  return r->token;
 }
 int dnd_aram_request_memory(int token,int offset,void *address,int count,int write,int priority){
@@ -343,9 +353,11 @@ static int counter_value(uint64_t n){return n>INT_MAX?INT_MAX:(int)n;}
 int dnd_aram_broker_stat(int kind){
  if(kind==0)return request_count();
  if(kind==1){uint64_t bytes=0;for(int i=0;i<REQUESTS;i++)if(requests[i].token&&!requests[i].result)bytes+=(unsigned)(requests[i].count-requests[i].position);return counter_value(bytes);}
+#ifndef DND_NO_TELEMETRY
  if(kind==2)return request_peak;
  if(kind==3)return counter_value(dma_read_bytes);
  if(kind==4)return counter_value(dma_write_bytes);
  if(kind==5)return canceled_requests;
+#endif
  return -EINVAL;
 }

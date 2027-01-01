@@ -100,8 +100,8 @@ internal static class NativeStorageBindings
         ["DrawRelease"]=("dnd_draw_release","i",false),
         ["DrawBytes"]=("dnd_draw_bytes","i",false),
         ["DrawTotalBytes"]=("dnd_draw_total_bytes","",false),
-        ["PerformanceCompactGlyphs"]=("dnd_performance_compact_glyphs","i",false),
-        ["PerformanceFrameReuse"]=("dnd_performance_frame_reuse","i",false),
+        ["PerformanceCompactGlyphs"]=("dnd_console_compact_glyphs","i",false),
+        ["PerformanceFrameReuse"]=("dnd_graphics_frame_reuse","i",false),
         ["TextureReplaceRgba"]=("dnd_texture_replace_rgba","iai",false),
         ["PerformanceRenderStat"]=("dnd_performance_render_stat","i",false),
         ["TextureCreateRange"]=("dnd_texture_create_range","iiaii",false),
@@ -362,7 +362,8 @@ internal static class NativeStorageBindings
                 "model" => "models",
                 "aram" or "audio" or "card" or "dol" or "firmware" or "input" or "launch" => family,
                 "async" or "numeric" or "string" or "text" => "core",
-                "console" or "performance" => "diagnostics",
+                "console" => "console",
+                "performance" => "diagnostics",
                 "buffer" or "canvas" or "device" or "draw" or "effect" or "graphics" or "immediate" or
                     "mesh" or "native" or "render" or "texture" => "graphics",
                 _ => throw new NotSupportedException($"No native module registered for {operation} ({symbol}).")

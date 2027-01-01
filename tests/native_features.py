@@ -13,6 +13,10 @@ SDK = ROOT / "src/DolphinDotNet.GameCube/DolphinDotNet.GameCube.csproj"
 # Compile-only fixtures. Keep identical imports across games so only their
 # reachable operations differ. No network request or storage write runs here.
 GAMES = {
+    "RenderState": "GraphicsDevice.ReuseFrameClear = true; return 0;",
+    "RenderStats": """
+        Dolphin.Diagnostics.DebugOverlay.PerformanceVisible = !Dolphin.Diagnostics.DebugOverlay.PerformanceVisible;
+        return Dolphin.Diagnostics.GpuProfiler.DrawingApiCalls;""",
     "UDP": """
         using var socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
         socket.Bind(new IPEndPoint(IPAddress.Any, 27015));
@@ -46,8 +50,10 @@ GAMES = {
         return (int)response.StatusCode;""",
 }
 
-BASE = {"core", "diagnostics", "graphics", "input"}
+BASE = {"core", "console", "diagnostics", "graphics", "input"}
 EXTRAS = {
+    "RenderState": set(),
+    "RenderStats": set(),
     "IP": set(),
     "UDP": {"network"},
     "HTTPS": {"network", "tls", "timing"},
@@ -182,6 +188,21 @@ def main(directory):
     skipped = next(line for line in makefile.splitlines() if line.startswith("SKIP_SOURCES :="))
     assert "source/model_ufbx.c" in skipped and "source/audio.c" not in skipped
     assert extension.is_file() and "source/custom.c" not in skipped
+
+    slim = directory / "slim"
+    command = ("dotnet", COMPILER, "--bundle", assemblies / "TestRenderState.dll", slim, "--no-telemetry")
+    run(*command)
+    assert "-DDND_NO_TELEMETRY" in (slim / "Makefile").read_text()
+    assert "dnd_graphics_frame_reuse(" in (slim / "source/generated_program.c").read_text()
+    assert (slim / "source/console_overlay.c").is_file()
+    for module in ("performance", "debug_heartbeat", "debug_automation", "asset_corpus"):
+        assert not (slim / f"source/{module}.c").is_file()
+    for invalid in (
+        (*command, "--native-features", "full"),
+        ("dotnet", COMPILER, "--bundle", assemblies / "TestRenderStats.dll", slim, "--no-telemetry"),
+    ):
+        error = subprocess.run(invalid, cwd=ROOT, timeout=180, capture_output=True, text=True)
+        assert error.returncode and "--no-telemetry conflicts" in error.stderr
 
 
 if __name__ == "__main__":

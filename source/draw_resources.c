@@ -46,7 +46,10 @@ typedef struct {
     bool sampler_set;
     int wrap_s,wrap_t,min_filter,mag_filter;
     float lod_bias;
-    int width,height,format,linear,vertices,indices,dynamic,capacity,count,texture,blend,draws,flushes;
+    int width,height,format,linear,vertices,indices,dynamic,capacity,count,texture,blend;
+#ifndef DND_NO_TELEMETRY
+    int draws,flushes;
+#endif
 } Resource;
 static Resource slots[SLOTS];
 /* One lazy allocation across all firmware font handles. Sampler state,
@@ -574,7 +577,11 @@ static int canvas_viewport[4];
 static bool canvas_empty_clip;
 int dnd_canvas_begin(int token,int w,int h) {
     Resource *r=find(token,CANVAS);if(!r||w<1||h<1||w>16384||h>16384||dnd_device_pass_begin(2)<0)return -1;
-    active_canvas=token;r->count=0;r->texture=0;r->effect=0;r->blend=1;r->draws=0;r->flushes=0;r->width=w;r->height=h;r->logical_width=(float)w;r->logical_height=(float)h;
+    active_canvas=token;r->count=0;r->texture=0;r->effect=0;r->blend=1;
+#ifndef DND_NO_TELEMETRY
+    r->draws=0;r->flushes=0;
+#endif
+    r->width=w;r->height=h;r->logical_width=(float)w;r->logical_height=(float)h;
     dnd_draw_backend_2d(w,h);canvas_empty_clip=false;canvas_viewport[0]=canvas_viewport[1]=0;canvas_viewport[2]=dnd_device_width();canvas_viewport[3]=dnd_device_height();return 0;
 }
 int dnd_canvas_flush(int token) {
@@ -593,7 +600,10 @@ int dnd_canvas_flush(int token) {
         }
         DndDrawMaterial mat={0xffffffffu,r->blend|8|16,0,fx?(DndDrawEffect*)fx->data:NULL,NULL};
         dnd_draw_backend_vertices((DndDrawVertex*)r->data,r->count,0x90,r->texture?&tx:NULL,&mat,identity);
-        dnd_performance_add_triangles((uint32_t)r->count/3);r->count=0;r->draws++;r->flushes++;
+        dnd_performance_add_triangles((uint32_t)r->count/3);r->count=0;
+#ifndef DND_NO_TELEMETRY
+        r->draws++;r->flushes++;
+#endif
     }
     return 0;
 }
@@ -641,7 +651,9 @@ int dnd_canvas_clip(int token,int x,int y,int w,int h) {
 int dnd_canvas_blend(int token,int blend) {
     Resource *r=find(token,CANVAS);if(!r||blend<0||blend>3||dnd_canvas_flush(token)<0)return -1;r->blend=blend;return 0;
 }
+#ifndef DND_NO_TELEMETRY
 int dnd_canvas_stats(int token,int kind) { Resource *r=find(token,CANVAS);return !r?-1:kind==0?r->draws:kind==1?r->flushes:r->count; }
+#endif
 int dnd_draw_copy_texture(int token,int x,int y,int w,int h) {
     Resource *r=find(token,TEXTURE);DndDrawTexture tx;
     if(!r||!dnd_device_active()||dnd_device_pass()||!texture(token,&tx)||(r->format!=6&&r->format!=4)||r->levels!=1||((r->width|r->height)&3)||((x|y)&1)||!((w==r->width&&h==r->height)||(w==r->width*2&&h==r->height*2))||x<0||y<0||x>dnd_device_width()-w||y>dnd_device_height()-h)return -1;
@@ -878,7 +890,10 @@ int dnd_canvas_geometry(int token,int mesh,int tex,DndArray *world,uint32_t colo
     if(dnd_canvas_flush(token)<0)return -1;
     DndDrawTexture extra={0};
     if(mesh_submit(geometry,tex,tx,extra,0,transform,color,canvas->blend|8|16,0,fx?(DndDrawEffect*)fx->data:NULL)<0)return -1;
-    canvas->draws++;return 0;
+#ifndef DND_NO_TELEMETRY
+    canvas->draws++;
+#endif
+    return 0;
 }
 
 int dnd_canvas_layout(int token,float w,float h){

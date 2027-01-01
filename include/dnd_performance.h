@@ -2,6 +2,25 @@
 #define DND_PERFORMANCE_H
 #include <stdbool.h>
 #include <stdint.h>
+#include "dnd_graphics.h"
+#include "dnd_console.h"
+
+/* Source-compatible aliases for the rendering controls, available without instrumentation. */
+#define dnd_performance_compact_glyphs dnd_console_compact_glyphs
+#define dnd_performance_glyph_runs dnd_console_glyph_runs
+#define dnd_performance_frame_reuse dnd_graphics_frame_reuse
+#define dnd_performance_begin_clear dnd_graphics_begin_clear
+#define dnd_performance_clear_completed dnd_graphics_clear_completed
+#define dnd_performance_clear_invalidated dnd_graphics_clear_invalidated
+
+#ifdef DND_NO_TELEMETRY
+/* Drop the entire expression, including any clock reads or counter arguments. */
+#define dnd_performance_begin_frame() ((void)0)
+#define dnd_performance_add_triangles(count) ((void)0)
+#define dnd_performance_add_draw(binds) ((void)0)
+#define dnd_performance_drawing_api() ((void)0)
+#define dnd_performance_material() ((void)0)
+#else
 
 #define DND_PERFORMANCE_ROWS 9
 #define DND_PERFORMANCE_COLUMNS 64
@@ -33,12 +52,6 @@ void dnd_performance_add_draw(uint32_t texture_binds);
 void dnd_performance_drawing_api(void);
 void dnd_performance_material(void);
 int dnd_performance_render_stat(int kind);
-void dnd_performance_compact_glyphs(int enabled);
-int dnd_performance_glyph_runs(void);
-void dnd_performance_frame_reuse(int enabled);
-bool dnd_performance_begin_clear(uint32_t color);
-void dnd_performance_clear_completed(void);
-void dnd_performance_clear_invalidated(void);
 void dnd_performance_begin_copy(uint32_t us,bool issued);
 void dnd_performance_gate_wait(uint32_t us);
 void dnd_performance_frame_waits(uint32_t gpu_us,uint32_t retrace_us);
@@ -52,4 +65,5 @@ void dnd_performance_memory(uint64_t microseconds, uint32_t main_used,
 const DndPerformanceStats *dnd_performance_stats(void);
 void dnd_performance_network(int state, bool dhcp, uint32_t ip, uint32_t mask, uint32_t gateway);
 int dnd_performance_format(char lines[DND_PERFORMANCE_ROWS][DND_PERFORMANCE_COLUMNS]);
+#endif
 #endif

@@ -1,5 +1,6 @@
 #include "dnd_draw.h"
 #include "dnd_graphics.h"
+#include "dnd_frame_clear.h"
 #include "dnd_performance.h"
 #include "dnd_async.h"
 #include <math.h>
@@ -14,6 +15,13 @@ __attribute__((weak)) int dnd_graphics_configure_quality(int r,int s,int aa){ret
 /* Device dimensions also exist in model-only hosts without GX video symbols. */
 __attribute__((weak)) int dnd_graphics_display_stat(int kind){return kind==0?2:kind==1?1:kind==2||kind==4?dnd_device_width():kind==3||kind==5?dnd_device_height():kind==6?59940:kind==8?0:kind==9?1:-1;}
 #endif
+static bool reuse_clear;
+static DndFrameClear frame_clear;
+void dnd_graphics_frame_reuse(int enabled){reuse_clear=enabled!=0;dnd_frame_clear_invalidate(&frame_clear);}
+bool dnd_graphics_begin_clear(uint32_t c){return dnd_frame_clear_begin(&frame_clear,reuse_clear,c);}
+void dnd_graphics_clear_completed(void){dnd_frame_clear_end(&frame_clear);}
+void dnd_graphics_clear_invalidated(void){dnd_frame_clear_invalidate(&frame_clear);}
+
 static bool active,external,widescreen,part_finished;
 #if !defined(DND_GAMECUBE_STORAGE)
 __attribute__((weak)) int dnd_graphics_next_part(void){return 0;}

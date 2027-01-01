@@ -1,5 +1,4 @@
 #include "dnd_performance.h"
-#include "dnd_frame_clear.h"
 #include "dnd_debug_heartbeat.h"
 #include <stdio.h>
 #include <string.h>
@@ -10,15 +9,6 @@ static DndPerformanceStats stats = {.network_state = -1, .network_link = -1};
 volatile uint32_t dnd_debugger_telemetry[2] = {DND_DEBUGGER_TELEMETRY_MAGIC, 0};
 #endif
 static int visible;
-static int compact_glyphs=3; /* one atlas quad per glyph; retain geometry A/B controls */
-void dnd_performance_compact_glyphs(int enabled){compact_glyphs=enabled;}
-int dnd_performance_glyph_runs(void){return compact_glyphs;}
-static bool reuse_clear;
-static DndFrameClear frame_clear;
-void dnd_performance_frame_reuse(int enabled){reuse_clear=enabled!=0;dnd_frame_clear_invalidate(&frame_clear);}
-bool dnd_performance_begin_clear(uint32_t c){return dnd_frame_clear_begin(&frame_clear,reuse_clear,c);}
-void dnd_performance_clear_completed(void){dnd_frame_clear_end(&frame_clear);}
-void dnd_performance_clear_invalidated(void){dnd_frame_clear_invalidate(&frame_clear);}
 void dnd_performance_begin_copy(uint32_t us,bool issued){stats.begin_copy_us=us;stats.begin_copy_issued=issued?1:0;}
 void dnd_performance_gate_wait(uint32_t us){stats.gate_reacquire_us=us;}
 

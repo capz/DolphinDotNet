@@ -317,7 +317,9 @@ static int draw_model_selected(DndInstance *in,const float world[16],const DndDr
           GX_FALSE, GX_FALSE, GX_ANISO_1);
       dnd_draw_backend_imported_sampler(&tex,0,tx->levels,tx->linear,tx->wrap_s,tx->wrap_t);
       GX_LoadTexObj(&tex, GX_TEXMAP0);
+#ifndef DND_NO_TELEMETRY
       bindings++;
+#endif
       GX_SetTexCoordGen(GX_TEXCOORD0, GX_TG_MTX2x4, GX_TG_TEX0, GX_IDENTITY);
     }
     }
@@ -339,7 +341,9 @@ static int draw_model_selected(DndInstance *in,const float world[16],const DndDr
       GX_InitTexObjLOD(&tex,tx->levels>1?(tx->linear?GX_LIN_MIP_LIN:GX_NEAR_MIP_NEAR):(tx->linear?GX_LINEAR:GX_NEAR),tx->linear?GX_LINEAR:GX_NEAR,0,(f32)(tx->levels-1),0,GX_FALSE,GX_FALSE,GX_ANISO_1);
       dnd_draw_backend_imported_sampler(&tex,1,tx->levels,tx->linear,tx->wrap_s,tx->wrap_t);
       GX_LoadTexObj(&tex,GX_TEXMAP1);
+#ifndef DND_NO_TELEMETRY
       bindings++;
+#endif
       GX_SetTexCoordGen(GX_TEXCOORD1,GX_TG_MTX2x4,GX_TG_TEX0,GX_IDENTITY);
       }
 #endif

@@ -16,7 +16,7 @@ static bool dnd_exception_pending(void) { return false; }
 static void dnd_draw_backend_viewport(int x,int y,int w,int h) { GX_SetViewport(x,y,w,h,0,1); }
 static void dnd_draw_backend_scissor(int x,int y,int w,int h) { GX_SetScissor(x,y,w,h); }
 static void dnd_draw_backend_invalidate_cache(void) {}
-static void dnd_performance_clear_invalidated(void) {}
+static void dnd_graphics_clear_invalidated(void) {}
 #include "dnd_display_gx.inc"
 
 __attribute__((noinline)) void dnd_video_test_complete(void) { __asm__ volatile("":::"memory"); }

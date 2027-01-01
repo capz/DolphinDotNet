@@ -172,6 +172,21 @@ the copied files. Use `<DndNativeFeatures>full</DndNativeFeatures>` to retain th
 legacy native layout during migration. See [GameCube feature selection](standalone-native-builds.md#gamecube-feature-selection)
 for the feature names, automatic dependencies and report details.
 
+### GameCube builds without telemetry
+
+Set `<DndTelemetry>false</DndTelemetry>` in the project for every configuration
+that should omit runtime performance counters, the stats panel, heartbeat and debug
+automation. The default is `true`. The build driver accepts `--telemetry false`
+and the standalone compiler accepts `--no-telemetry`.
+
+The compiler rejects reachable profiler queries, sample controls, guest debugger
+transports and explicit requests for the full runtime or telemetry modules.
+Use `GraphicsDevice.ReuseFrameClear` for render state and
+`Dolphin.Threading.Tasks.Scheduler.Service()` to service pending work. The
+failure screen, GC, task scheduling and presentation waits remain available.
+`DndDebugSymbols=true` still generates source mappings and ELF symbols for
+host inspection.
+
 ### Managed heap budget
 
 Set `<DndManagedHeapBytes>1048576</DndManagedHeapBytes>` to override the native

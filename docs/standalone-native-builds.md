@@ -80,8 +80,10 @@ and reachable error paths. A branch controlled by runtime data can keep both pat
 | Play generated PCM | Audio playback | File readers and compressed audio decoders |
 
 All GameCube builds retain the platform entry point, exception screen, controller
-and graphics support, plus the verified EXI and VIDEO corrections. Debug symbols
-also enable telemetry and its network backend. Debugging alone does not request
+and graphics support, plus the verified EXI and VIDEO corrections. By default,
+debug symbols also enable telemetry and its network backend. Pass
+[`--no-telemetry`](nuget-sdk.md#gamecube-builds-without-telemetry) to keep
+symbols while excluding instrumentation. Debugging alone does not request
 automatic adapter setup. Release builds use link-time optimization by default.
 The linker can discard code within a selected module.
 
@@ -89,8 +91,16 @@ Read `DEPENDENCIES.txt` for the selected features, the first reason for each
 one, the runtime sources and the library list. After `make`, `Game.dnd-report.txt`
 adds the padded DOL file size, loaded text and data, BSS, managed heap and the
 largest sized ELF symbols. Static MEM1 counts overlaps once and excludes the DOL
-header. The managed heap is already in BSS. Runtime allocations such as framebuffers
-and worker stacks still need additional memory.
+header. The standard managed heap is already in BSS. Custom entry points that
+allocate this heap dynamically should set `DND_HEAP_STORAGE=dynamic` in Make
+to include it once in the combined figure. This setting only affects the report.
+Framebuffers, worker stacks and allocator overhead still need additional memory.
+
+Generated applications with automatic task scheduling share a GC-first polling
+helper. Large frames can hold temporary references in a contiguous array while
+retaining indirect roots for addressable storage. Rebuild generated C and native
+extensions with matching SDK headers and runtime sources whenever the
+`DndGcFrame` layout changes.
 
 ### Native extensions
 
@@ -108,7 +118,7 @@ The available feature names are grouped below. Dependencies are added automatica
 
 | Group | Feature names |
 |---|---|
-| Platform | `core`, `diagnostics`, `graphics`, `input`, `raw-gx`, `hardware`, `timing`, `firmware`, `aram` |
+| Platform | `core`, `console`, `diagnostics`, `graphics`, `input`, `raw-gx`, `hardware`, `timing`, `firmware`, `aram` |
 | Audio | `audio`, `audio-codecs`, `audio-files`, `platform-audio`, `aram-audio` |
 | Models | `transform`, `models`, `model-files`, `model-draw`, `model-residency`, `model-import` |
 | Devices and executables | `card`, `card-manager`, `storage`, `dol`, `dol-files`, `launch` |
