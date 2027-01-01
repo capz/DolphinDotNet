@@ -73,6 +73,10 @@ static void newline(const char *s) {
   if (count < ROWS)
     count++;
 }
+static int compact_glyphs=3; /* one atlas quad per glyph; retain geometry A/B controls */
+void dnd_console_compact_glyphs(int enabled){compact_glyphs=enabled;}
+int dnd_console_glyph_runs(void){return compact_glyphs;}
+
 void dnd_console_init(void) {
   memset(lines, 0, sizeof(lines));
   head = ROWS - 1;
@@ -124,7 +128,7 @@ static float glyph_coordinate(float origin,int cell,float scale) {
 static void render_text(const char *const *text, int rows, float left, float top,
                         unsigned char shade) {
   const float scale = 1.35f, cw = 6 * scale, ch = 9 * scale;
-  int compact=dnd_performance_glyph_runs();
+  int compact=dnd_console_glyph_runs();
   if(compact==3&&dnd_graphics_overlay_cached_text(text,rows,left,top,shade))return;
   unsigned quads = 0;
   for(int row=0;row<rows;row++)for(int col=0;text[row][col];col++) {
@@ -168,7 +172,7 @@ static void render_text(const char *const *text, int rows, float left, float top
 }
 
 void dnd_console_render(void) {
-  const float scale = 1.35f, cw = 6 * scale, ch = 9 * scale;
+  const float scale = 1.35f, ch = 9 * scale;
   if (visible && count) {
     const char *text[ROWS];
     for (int row = 0; row < count; row++)
@@ -177,7 +181,9 @@ void dnd_console_render(void) {
                               0, 0, 0, .62f);
     render_text(text, count, 4, 4, 255);
   }
+#ifndef DND_NO_TELEMETRY
   if (dnd_performance_visible()) {
+    const float cw = 6 * scale;
     char panel[DND_PERFORMANCE_ROWS][DND_PERFORMANCE_COLUMNS];
     const char *text[DND_PERFORMANCE_ROWS];
     size_t columns = 0;
@@ -194,4 +200,5 @@ void dnd_console_render(void) {
                               height, 0, 0, 0, 1);
     render_text(text, rows, margin + padding, top + padding, 208);
   }
+#endif
 }

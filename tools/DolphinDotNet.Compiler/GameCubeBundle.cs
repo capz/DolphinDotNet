@@ -56,12 +56,14 @@ internal static class GameCubeBundle
         ("unsupported-sound", ["System.Media.", "Dolphin.Sound."])
     };
 
-    internal static void Emit(string assembly, string directory, AotCompilation compilation, string platform, GdbTcpOptions? gdbTcp = null, bool debugSymbols = false, GdbUsbOptions? gdbUsb = null, bool sampleControls = false, string? nativeFeatures = null)
+    internal static void Emit(string assembly, string directory, AotCompilation compilation, string platform, GdbTcpOptions? gdbTcp = null, bool debugSymbols = false, GdbUsbOptions? gdbUsb = null, bool sampleControls = false, string? nativeFeatures = null, bool telemetry = true)
     {
         if (gdbTcp is not null && gdbUsb is not null)
             throw new ArgumentException("TCP and USB Gecko debugger transports are mutually exclusive.");
         if ((gdbTcp is not null || gdbUsb is not null) && platform != "gamecube")
             throw new NotSupportedException("The libogc2 GDB TCP stub is supported only for GameCube builds.");
+        if (!telemetry && (platform != "gamecube" || sampleControls || gdbTcp is not null || gdbUsb is not null))
+            throw new ArgumentException("--no-telemetry requires GameCube without sample controls or a guest debugger transport.");
         debugSymbols |= gdbTcp is not null || gdbUsb is not null;
         if (debugSymbols && platform != "gamecube")
             throw new NotSupportedException("Native C# source mapping requires the GameCube target.");
@@ -117,7 +119,7 @@ internal static class GameCubeBundle
 
         if (nativeFeatures != null && platform != "gamecube")
             throw new NotSupportedException("--native-features requires the GameCube target.");
-        var plan = platform == "gamecube" ? GameCubeFeatures.Resolve(compilation, debugSymbols, nativeFeatures) : null;
+        var plan = platform == "gamecube" ? GameCubeFeatures.Resolve(compilation, debugSymbols, nativeFeatures, telemetry) : null;
         aramMusic |= plan?.Has("aram-audio") == true;
         bool full = plan == null || plan.Full;
         bool Include(string module) => full || plan!.Has(module);
@@ -199,7 +201,7 @@ internal static class GameCubeBundle
         var sourceMap = debugSymbols ? PortablePdbSourceMap.Load(compilation) : null;
         File.WriteAllText(Path.Combine(directory, "source", "generated_program.c"),
             ValueCBackend.EmitProgram(compilation.ValueMethods, entry.Key, compilation.Model,
-                compilation.Graph, sourceMap?.Methods));
+                compilation.Graph, sourceMap?.Methods, telemetry));
         if (debugSymbols)
         {
             File.Copy(Path.Combine(root, "scripts", "dnd_debug_addresses.py"),
@@ -240,8 +242,8 @@ internal static class GameCubeBundle
                 {
                     schemaVersion = 2,
                     inspection = DebugInspectionMetadata.Build(compilation),
-                    debuggerTelemetry = new { version = 1, nativeSymbol = "dnd_debugger_telemetry", size = 8 },
-                    debuggerHeartbeat = new { version = 1, nativeSymbol = "dnd_debugger_heartbeat", size = 24, supported = gdbTcp is null },
+                    debuggerTelemetry = telemetry ? new { version = 1, nativeSymbol = "dnd_debugger_telemetry", size = 8 } : null,
+                    debuggerHeartbeat = telemetry ? new { version = 1, nativeSymbol = "dnd_debugger_heartbeat", size = 24, supported = gdbTcp is null } : null,
                     assemblies = sourceMap!.Assemblies
                         .Select(identity => new { name = identity.Name,
                             moduleVersionId = identity.ModuleVersionId, pdbId = identity.PdbId }),
@@ -359,7 +361,7 @@ internal static class GameCubeBundle
         bool debugSymbols, bool sampleControls, bool firmwareHeap, bool systemAudio, bool launchContext, bool aramMusic)
     {
         var isWiiU = platform == "wiiu";
-        var overlayTelemetry = debugSymbols && platform == "gamecube";
+        var overlayTelemetry = debugSymbols && plan?.Has("debug") == true;
         var rules = isWiiU ? "$(DEVKITPRO)/wut/share/wut_rules"
             : "$(DEVKITPRO)/libogc2/" + (platform == "wii" ? "wii_rules" : "gamecube_rules");
         var suffix = isWiiU ? "rpx" : "dol";
@@ -391,6 +393,7 @@ internal static class GameCubeBundle
                     (usesNetworking ? "" : " -DDND_NO_AUTONETWORK") :
                 usesNetworking ? " -DDND_GAMECUBE_STORAGE" :
                 " -DDND_GAMECUBE_STORAGE -DDND_NO_AUTONETWORK") +
+            (plan is not null && !plan.Has("diagnostics") ? " -DDND_NO_TELEMETRY" : "") +
             (overlayTelemetry ? " -DDND_DEBUG_TELEMETRY" : "") +
             (overlayTelemetry ? " -DDND_DEBUG_AUTOMATION" : "") +
             (sampleControls ? " -DDND_SAMPLE_CONTROLS" : "") + (tls ? " -DDND_TLS" : "") +
@@ -404,6 +407,7 @@ internal static class GameCubeBundle
         }
         if (!isWiiU)
         {
+            builder.AppendLine("DND_HEAP_STORAGE ?= bss");
             builder.AppendLine("DND_MANAGED_HEAP_BYTES ?= " + (firmwareHeap ? "8388608" : "262144"));
             builder.AppendLine("CFLAGS += -DDND_MANAGED_HEAP_BYTES=$(DND_MANAGED_HEAP_BYTES)");
             builder.AppendLine("DND_MODEL_PACKAGE_COMPACTION ?= 0");
@@ -523,7 +527,7 @@ internal static class GameCubeBundle
             builder.AppendLine("$(OUTPUT).dol: $(OUTPUT).elf");
             builder.AppendLine("\telf2dol $< $@");
             builder.AppendLine("\tpython3 \"$(DOL_VALIDATOR)\" --pad $@" + (platform == "gamecube"
-                ? " --report $(OUTPUT).dnd-report.txt --heap $(DND_MANAGED_HEAP_BYTES) --nm \"$(DEVKITPPC)/bin/powerpc-eabi-nm\"" : ""));
+                ? " --report $(OUTPUT).dnd-report.txt --heap $(DND_MANAGED_HEAP_BYTES) --heap-storage $(DND_HEAP_STORAGE) --nm \"$(DEVKITPPC)/bin/powerpc-eabi-nm\"" : ""));
             if (debugSymbols)
                 builder.AppendLine("\tpython3 \"$(dir $(OUTPUT))scripts/dnd_debug_addresses.py\" --elf $(OUTPUT).elf --source-map \"$(dir $(OUTPUT))dnd-il-debug.json\" --output $(OUTPUT).dnd-addresses.json --readelf \"$(DEVKITPPC)/bin/powerpc-eabi-readelf\"");
         }

@@ -114,6 +114,7 @@ public sealed class DndRunTool : Microsoft.Build.Utilities.Task, ICancelableTask
     </PropertyGroup>
     <ItemGroup>
       <_DndArgs Include="$(_DndTools)DolphinDotNet.Build.dll;build;--assembly;$(TargetPath);--compiler;$(_DndCompiler);--native-directory;$(_DndNative);--dol;$(TargetDir)$(AssemblyName).dol;--elf;$(TargetDir)$(AssemblyName).elf;--run-config;$(TargetDir)dolphin-run.json;--backend;$(DndBuildBackend);--jobs;$(DndBuildJobs);--user-directory;$(DolphinUserDirectory)" />
+      <_DndArgs Include="--telemetry;$(DndTelemetry)" Condition="'$(DndTelemetry)' != ''" />
       <_DndArgs Include="--native-features;$(DndNativeFeatures)" Condition="'$(DndNativeFeatures)' != ''" />
       <_DndArgs Include="--native-sources;@(DndNativeSource->'%(FullPath)', '|')" Condition="'@(DndNativeSource)' != ''" />
       <_DndArgs Include="--managed-heap-bytes;$(DndManagedHeapBytes)" Condition="'$(DndManagedHeapBytes)' != ''" />

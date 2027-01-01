@@ -53,7 +53,7 @@ static void GX_SetCopyFilter(int a,unsigned char p[12][2],int b,unsigned char f[
 static void GX_SetFieldMode(int a,int b){(void)a;(void)b;}
 static void dnd_draw_backend_viewport(int x,int y,int w,int h){assert(!x&&!y&&w==mode->fbWidth&&h==mode->efbHeight);}
 static void dnd_draw_backend_scissor(int x,int y,int w,int h){dnd_draw_backend_viewport(x,y,w,h);}
-static void dnd_draw_backend_invalidate_cache(void){}static void dnd_performance_clear_invalidated(void){}
+static void dnd_draw_backend_invalidate_cache(void){}static void dnd_graphics_clear_invalidated(void){}
 #define SYS_AllocateFramebuffer allocate
 #define MEM_K0_TO_K1(p) (p)
 #define MEM_K1_TO_K0(p) (p)

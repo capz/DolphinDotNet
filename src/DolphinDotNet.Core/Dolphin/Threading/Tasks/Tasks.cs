@@ -27,6 +27,8 @@ namespace Dolphin.Threading.Tasks
         public static void CopyWaitStats(long[] destination)=>NativeAsync.AsyncWaitSnapshot(destination);
         public static void ResetWaitStats()=>NativeAsync.AsyncWaitReset();
         public static long WaitStat(int kind)=>NativeAsync.AsyncWaitStat(kind);
+        /// <summary>Service ready work on the calling executor without parking it.</summary>
+        public static void Service() => NativeAsync.AsyncService();
         public static bool ProductiveWaits {set=>NativeAsync.AsyncProductiveWaits(value?1:0);}
         /// <summary>Cooperative block budget; 1 retains the legacy clock-poll cadence.</summary>
         public static int PollStride {set=>NativeAsync.AsyncPollStride(value);}

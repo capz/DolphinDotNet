@@ -39,6 +39,12 @@ class DolSectionsTests(unittest.TestCase):
         self.assertIn("Initialized data bytes: 64", report)
         self.assertIn("BSS bytes: 256", report)
         self.assertIn("Static MEM1 bytes (excluding runtime allocations): 321", report)
+        static = dol.memory_report(dol.pad(image), 128)
+        dynamic = dol.memory_report(dol.pad(image), 128, "dynamic")
+        self.assertIn("Managed heap bytes (included in BSS): 128", static)
+        self.assertIn("Static MEM1 plus managed heap bytes: 321", static)
+        self.assertIn("Managed heap bytes (runtime allocation): 128", dynamic)
+        self.assertIn("Static MEM1 plus managed heap bytes: 449", dynamic)
 
     def test_padding_preserves_payload_addresses_bss_and_entry(self):
         for size in (1, 31, 32, 33, 63, 64):

@@ -1,6 +1,8 @@
 #ifndef DND_CONSOLE_H
 #define DND_CONSOLE_H
 #include <stddef.h>
+void dnd_console_compact_glyphs(int mode);
+int dnd_console_glyph_runs(void);
 void dnd_console_init(void);
 void dnd_console_write(const char *text);
 void dnd_console_write_line(const char *text);

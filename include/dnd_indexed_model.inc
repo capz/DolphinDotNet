@@ -3,6 +3,7 @@
  * float position/normal pairs independently of the source attribute stride. */
 static bool indexed_model(const DndMesh *mesh,const DndMaterial *material,
                           const float mv[16],const float normal[16],bool custom_scene,bool animated,const float *skin,unsigned bindings) {
+  (void)bindings;
 #if !defined(DND_INDEXED_MODELS) || DND_INDEXED_MODELS
   bool lit=!(material->mode&2);
   if(!indexed_models_enabled||(mesh->skin>=0&&!skin)||mesh->vertices>65536||animated||custom_scene)return false;

@@ -931,8 +931,15 @@ bool dnd_context_switch(DndExecutionContext *from, DndExecutionContext *to) {
 }
 
 void dnd_gc_frame_push(DndGcFrame *frame, DndObject ***slots, size_t count) {
+    dnd_gc_frame_push_compact(frame, slots, count, NULL, 0);
+}
+
+void dnd_gc_frame_push_compact(DndGcFrame *frame, DndObject ***slots, size_t count,
+                               const volatile intptr_t *references, size_t reference_count) {
     frame->slots = slots;
     frame->count = count;
+    frame->references = references;
+    frame->reference_count = reference_count;
     frame->previous = gc_frames;
     gc_frames = frame;
 }
@@ -984,6 +991,15 @@ static void scan_object_references(DndManagedHeap *heap, DndHeapBlock *block, Dn
 
 void dnd_gc_set_stress(bool enabled) { gc_stress = enabled; }
 
+static void mark_frames(DndManagedHeap *heap, const DndGcFrame *frame, DndHeapBlock **pending) {
+    for (; frame; frame = frame->previous) {
+        for (size_t i = 0; i < frame->count; ++i)
+            if (frame->slots[i]) mark_object(heap, read_reference(frame->slots[i]), pending);
+        for (size_t i = 0; i < frame->reference_count; ++i)
+            mark_object(heap, (DndObject *)frame->references[i], pending);
+    }
+}
+
 void dnd_gc_collect(DndManagedHeap *heap, const DndRootSet *roots) {
     if (!heap) return;
     heap->collections++;
@@ -1006,15 +1022,11 @@ void dnd_gc_collect(DndManagedHeap *heap, const DndRootSet *roots) {
     for (DndExecutionContext *context = registered_contexts;
          context; context = context->next_registered) {
         if (context->exception_pending) mark_object(heap, context->exception_object, &pending);
-        for (DndGcFrame *frame = context->gc_frames; frame; frame = frame->previous)
-            for (size_t i = 0; i < frame->count; ++i)
-                if (frame->slots[i]) mark_object(heap, read_reference(frame->slots[i]), &pending);
+        mark_frames(heap, context->gc_frames, &pending);
     }
     /* A pending managed exception is a live root during stack unwinding. */
     if (exception_is_pending) mark_object(heap, exception_object, &pending);
-    for (DndGcFrame *frame = gc_frames; frame; frame = frame->previous)
-        for (size_t i = 0; i < frame->count; i++)
-            if (frame->slots[i]) mark_object(heap, read_reference(frame->slots[i]), &pending);
+    mark_frames(heap, gc_frames, &pending);
 
     while (pending) {
         DndHeapBlock *block = pending;

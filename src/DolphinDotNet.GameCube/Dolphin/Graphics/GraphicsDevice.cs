@@ -5,6 +5,9 @@ namespace Dolphin.Graphics;
 /// <summary>The application's shared graphics owner. Submission is synchronous on the application executor.</summary>
 public sealed partial class GraphicsDevice
 {
+    /// <summary>Reuse a completed EFB clear when its color matches. Raw GX invalidates it.</summary>
+    public static bool ReuseFrameClear { set => NativeGraphics.PerformanceFrameReuse(value ? 1 : 0); }
+
     public static GraphicsDevice Default {get;}=new GraphicsDevice();
     private readonly List<RetiredResource> retired=new List<RetiredResource>();
     private sealed class RetiredResource

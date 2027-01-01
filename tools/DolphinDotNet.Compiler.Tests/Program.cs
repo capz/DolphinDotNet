@@ -74,6 +74,16 @@ if (!File.ReadAllText(Path.Combine(sampleBundle, "Makefile")).Contains("-DDND_SA
 
 Run("dotnet", $"build \"{sample}\" -c Debug -p:DndBuildNative=false -p:DndDebugSymbols=true");
 var debugDll = Path.Combine(root, "tests/HelloGameCube/bin/Debug/net8.0/HelloGameCube.dll");
+var slimSymbols = Path.Combine(tempDirectory, "symbols-no-telemetry");
+Run("dotnet", $"run --no-build --project \"{compiler}\" -- --bundle \"{debugDll}\" \"{slimSymbols}\" --debug-symbols --no-telemetry");
+var slimMake = File.ReadAllText(Path.Combine(slimSymbols, "Makefile"));
+if (!File.Exists(Path.Combine(slimSymbols, "dnd-il-debug.json")) ||
+    !slimMake.Contains("-DDND_NO_TELEMETRY",StringComparison.Ordinal) ||
+    slimMake.Contains("-DDND_DEBUG_",StringComparison.Ordinal) ||
+    slimMake.Contains("dnd_debugger_heartbeat",StringComparison.Ordinal) ||
+    File.Exists(Path.Combine(slimSymbols,"source/debug_automation.c")) ||
+    File.Exists(Path.Combine(slimSymbols,"source/network.c")))
+    throw new Exception("Host debug symbols must remain independent of guest telemetry.");
 
 var symbolsBundle = Path.Combine(tempDirectory, "symbols-only");
 Run("dotnet", $"run --project \"{compiler}\" -- --bundle \"{debugDll}\" \"{symbolsBundle}\" --debug-symbols");
@@ -329,6 +339,17 @@ try
         var refDll=Path.Combine(root,$"tests/{fixture}/bin/{configuration}/net8.0/{fixture}.dll");
         var refC=Path.Combine(refTemp,configuration+".c");var refHost=Path.Combine(refTemp,configuration);
         Run("dotnet", $"run --project \"{compiler}\" -- --aot \"{refDll}\" \"{refC}\"");
+        if(fixture=="TimingSmoke")
+        {
+            var timingC=File.ReadAllText(refC).ReplaceLineEndings("\n");
+            if(!timingC.Contains("dnd_application_poll();",StringComparison.Ordinal)||
+               !timingC.Contains("noipa",StringComparison.Ordinal)||
+               !timingC.Contains("dnd_gc_poll();\n    dnd_async_poll();",StringComparison.Ordinal)||
+               timingC.Split("dnd_async_poll();").Length!=2)
+                throw new Exception("Async application safepoints must use one shared GC-first helper.");
+            if(!timingC.Contains("dnd_gc_frame_push_compact(",StringComparison.Ordinal))
+                throw new Exception("Large generated frames did not pack their reference temporaries.");
+        }
         if(fixture=="LeafSafepointSmoke"&&configuration=="Release")
         {
             var leafC=File.ReadAllText(refC);
@@ -345,8 +366,22 @@ try
                     throw new Exception("Unsafe or missing bounded leaf classification: "+name);
             }
         }
-        Run("cc", $"-pthread -O1 -std=c11 -I\"{Path.Combine(root,"include")}\" \"{refC}\" \"{Path.Combine(root,"tests/generic_sharing_value_host.c")}\" \"{Path.Combine(root,"source/managed_runtime.c")}\" \"{Path.Combine(root,"source/async_runtime.c")}\" \"{Path.Combine(root,"source/numeric.c")}\" \"{Path.Combine(root,"source/text.c")}\" \"{Path.Combine(root,"source/timing.c")}\" -lm -o \"{refHost}\"");
-        Run(refHost, "");Run(refHost, "gc-stress");
+        void CheckTimingHost(string path,string flags)
+        {
+            Run("cc", $"-pthread -O1 -std=c11 {flags} -I\"{Path.Combine(root,"include")}\" \"{path}\" \"{Path.Combine(root,"tests/generic_sharing_value_host.c")}\" \"{Path.Combine(root,"source/managed_runtime.c")}\" \"{Path.Combine(root,"source/async_runtime.c")}\" \"{Path.Combine(root,"source/numeric.c")}\" \"{Path.Combine(root,"source/text.c")}\" \"{Path.Combine(root,"source/timing.c")}\" -lm -o \"{refHost}\"");
+            Run(refHost, "");Run(refHost, "gc-stress");
+        }
+        CheckTimingHost(refC,"");
+        if(fixture=="TimingSmoke"&&configuration=="Release")
+        {
+            var slim=Path.Combine(refTemp,"timing-no-telemetry");
+            Run("dotnet", $"run --no-build --project \"{compiler}\" -- --bundle \"{refDll}\" \"{slim}\" --no-telemetry");
+            var slimPath=Path.Combine(slim,"source/generated_program.c");
+            var slimC=File.ReadAllText(slimPath);
+            if(slimC.Contains("dnd_async_timer_late(")||slimC.Contains("dnd_async_wait_skipped("))
+                throw new Exception("Task and timer methods retained diagnostic notifications.");
+            CheckTimingHost(slimPath,"-DDND_NO_TELEMETRY");
+        }
     }
 }
 finally {Directory.Delete(refTemp,true);}

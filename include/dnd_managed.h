@@ -306,7 +306,13 @@ typedef struct DndGcFrame {
     DndObject ***slots;
     size_t count;
     struct DndGcFrame *previous;
+    /* SSA references are held directly, including volatile EH temporaries.
+       The frame borrows both arrays until pop or exception unwinding. */
+    const volatile intptr_t *references;
+    size_t reference_count;
 } DndGcFrame;
+void dnd_gc_frame_push_compact(DndGcFrame *frame, DndObject ***slots, size_t count,
+                               const volatile intptr_t *references, size_t reference_count);
 void dnd_gc_frame_push(DndGcFrame *frame, DndObject ***slots, size_t count);
 void dnd_gc_frame_pop(DndGcFrame *frame);
 

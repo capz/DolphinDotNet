@@ -11,8 +11,9 @@ internal sealed class GameCubeFeatures
     private static readonly Dictionary<string, Module> Modules = new(StringComparer.Ordinal)
     {
         ["core"] = new(["main", "managed_runtime", "async_runtime", "bcl", "numeric", "text",
-            "platform_gamecube"], "diagnostics"),
-        ["diagnostics"] = new(["console_overlay", "performance", "debug_heartbeat"], "input", "graphics"),
+            "platform_gamecube"], "console"),
+        ["console"] = new(["console_overlay"], "input", "graphics"),
+        ["diagnostics"] = new(["performance", "debug_heartbeat"], "console"),
         ["graphics"] = new(["graphics_device", "graphics_gx", "draw_resources", "platform_font", "platform_font_pages"]),
         ["raw-gx"] = new(["gx_raw", "gx_guard"], "graphics"),
         ["input"] = new(["input", "input_gamecube"]),
@@ -75,10 +76,11 @@ internal sealed class GameCubeFeatures
         Require(feature, reason);
     }
 
-    internal static GameCubeFeatures Resolve(AotCompilation compilation, bool debug, string? additional)
+    internal static GameCubeFeatures Resolve(AotCompilation compilation, bool debug, string? additional, bool telemetry = true)
     {
         var plan = new GameCubeFeatures();
         plan.Require("core", "GameCube entry point and error screen");
+        if (telemetry) plan.Require("diagnostics", "runtime telemetry");
         foreach (var method in compilation.ValueMethods)
         {
             foreach (var instruction in method.Blocks.SelectMany(b => b.Instructions))
@@ -86,6 +88,9 @@ internal sealed class GameCubeFeatures
                 if (instruction is ValueIrNativeStorage native)
                 {
                     var feature = NativeStorageBindings.Feature(native.Operation);
+                    if (!telemetry && (feature is "diagnostics" or "asset-reports" ||
+                        native.Operation is "AsyncWaitReset" or "AsyncWaitSnapshot" or "AsyncWaitStat" or "AsyncPollStat" or "CanvasStats"))
+                        throw new NotSupportedException($"--no-telemetry conflicts with reachable {native.Operation} in {method.Key.TypeName}.{method.Key.Name}.");
                     plan.AddRoot(feature, $"{method.Key.TypeName}.{method.Key.Name} ({native.Operation})");
                 }
             }
@@ -94,11 +99,13 @@ internal sealed class GameCubeFeatures
         }
         if (compilation.Graph.Types.Any(IsNetworkException))
             plan.Require("network", "socket exception descriptor");
-        if (debug) plan.Require("debug", "debug symbols and heartbeat");
+        if (debug && telemetry) plan.Require("debug", "debug symbols and heartbeat");
         if (additional != null)
         {
             foreach (var feature in additional.Split(',', StringSplitOptions.TrimEntries))
             {
+                if (!telemetry && feature is "full" or "diagnostics" or "asset-reports")
+                    throw new ArgumentException($"--no-telemetry conflicts with --native-features {feature}.");
                 if (feature == "full") plan.Full = true;
                 else if (feature == "debug") throw new ArgumentException("Use --debug-symbols to enable the debug runtime.");
                 else plan.AddRoot(feature, "--native-features");

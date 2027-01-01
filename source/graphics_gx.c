@@ -97,10 +97,10 @@ static int aa_part;
 static int aa_viewport[4]={0,0,640,480};
 int dnd_graphics_width(void){return mode?mode->fbWidth:640;}
 int dnd_graphics_height(void){return display_aa_mode==2?480:mode?mode->efbHeight:480;}
-void dnd_draw_backend_invalidate_efb(void){dnd_performance_clear_invalidated();}
-void dnd_draw_backend_external(void){dnd_performance_clear_invalidated();external_gpu=true;dnd_draw_backend_invalidate_cache();}
+void dnd_draw_backend_invalidate_efb(void){dnd_graphics_clear_invalidated();}
+void dnd_draw_backend_external(void){dnd_graphics_clear_invalidated();external_gpu=true;dnd_draw_backend_invalidate_cache();}
 void dnd_draw_backend_wait(void){if(mode||external_gpu)GX_DrawDone();}
-void dnd_draw_backend_abort(void){dnd_performance_clear_invalidated();dnd_draw_backend_invalidate_cache();if(mode||external_gpu)GX_AbortFrame();immediate_batch=false;immediate_count=0;glyph_vertices=0;}
+void dnd_draw_backend_abort(void){dnd_graphics_clear_invalidated();dnd_draw_backend_invalidate_cache();if(mode||external_gpu)GX_AbortFrame();immediate_batch=false;immediate_count=0;glyph_vertices=0;}
 void dnd_draw_backend_flush(void *data,int bytes,int invalidate){
     if(invalidate==1)DCInvalidateRange(data,(u32)bytes);
     else {
@@ -161,7 +161,9 @@ static bool draw_state(const DndDrawTexture *texture,const DndDrawMaterial *mate
         (!texture || texture_same(texture,&cached_primary)) &&
         (!secondary || texture_same(secondary,&cached_secondary));
     if(!same){dnd_draw_backend_restore();dnd_performance_material();}
+#ifndef DND_NO_TELEMETRY
     uint32_t bindings=same?0:(texture?1u:0u)+(secondary?1u:0u);
+#endif
     float mv[16];multiply(mv,view_matrix,world);Mtx m;
     for(int r=0;r<3;r++)for(int c=0;c<4;c++)m[r][c]=mv[c*4+r];
     dnd_draw_backend_projection(projection_matrix,projection_ortho);GX_LoadPosMtxImm(m,GX_PNMTX0);GX_SetCurrentMtx(GX_PNMTX0);
@@ -230,7 +232,9 @@ static bool draw_state(const DndDrawTexture *texture,const DndDrawMaterial *mate
     }
     GX_SetCullMode((material->flags&4)?(determinant<0?GX_CULL_FRONT:GX_CULL_BACK):GX_CULL_NONE);
     if(output) {
+#ifndef DND_NO_TELEMETRY
         output->bindings=bindings;
+#endif
         memcpy(output->modelview,m,sizeof(m));
         if(lit||environment)memcpy(output->normal,normal,sizeof(normal));
         if(world_reflection)memcpy(output->inverse_view,inverse_view,sizeof(inverse_view));
@@ -291,9 +295,14 @@ void dnd_graphics_begin_frame(float r,float g,float b,float a) {
         GX_SetDispCopyYScale(1);GX_SetDispCopySrc(0,0,640,DND_AA_HEIGHT);GX_SetDispCopyDst(640,DND_AA_HEIGHT);
         GX_SetCopyClamp(GX_CLAMP_TOP|GX_CLAMP_BOTTOM);
     }
-    bool copy=dnd_performance_begin_clear(clear)||display_aa_mode==2;uint64_t begin_at=gettime();
+    bool copy=dnd_graphics_begin_clear(clear)||display_aa_mode==2;
+#ifndef DND_NO_TELEMETRY
+    uint64_t begin_at=gettime();
+#endif
     if(copy){GX_CopyDisp(xfb[fb],GX_TRUE);GX_DrawDone();}
+#ifndef DND_NO_TELEMETRY
     dnd_performance_begin_copy((uint32_t)ticks_to_microsecs(gettime()-begin_at),copy);
+#endif
     dnd_draw_backend_viewport(0,0,dnd_graphics_width(),dnd_graphics_height());dnd_draw_backend_scissor(0,0,dnd_graphics_width(),dnd_graphics_height());
     projection_ortho=false;identity(view_matrix);identity(projection_matrix);identity(immediate_world);
 }
@@ -315,6 +324,7 @@ void dnd_graphics_color(float r,float g,float b){if(!immediate_pass())return;if(
 void dnd_graphics_vertex(float x,float y,float z){if(!immediate_pass())return;if(!isfinite(x)||!isfinite(y)||!isfinite(z)){dnd_exception_throw(DND_EXCEPTION_ARGUMENT,"Vertex must be finite.");return;}if(!immediate_batch){dnd_exception_throw(DND_EXCEPTION_INVALID_OPERATION,"No triangle batch.");return;}if(immediate_count==1536)immediate_flush();immediate_vertices[immediate_count++]=(DndDrawVertex){x,y,z,0,0,1,0,0,immediate_color};}
 void dnd_graphics_end_triangles(void){if(!immediate_pass())return;if(!immediate_batch||immediate_count%3){dnd_exception_throw(DND_EXCEPTION_INVALID_OPERATION,"Incomplete triangle batch.");return;}immediate_flush();immediate_batch=false;}
 void dnd_graphics_begin_overlay(void) {
+#ifndef DND_NO_TELEMETRY
     if(dnd_performance_visible()) {
         uint64_t now=ticks_to_microsecs(gettime());
 #ifdef DND_FEATURE_NETWORK
@@ -337,6 +347,7 @@ void dnd_graphics_begin_overlay(void) {
             dnd_performance_memory(now,free_bytes<total?total-(uint32_t)free_bytes:0,total,aram_available,aram_used,aram_total);
         }
     }
+#endif
     dnd_draw_backend_2d(dnd_graphics_width(),dnd_graphics_height());
 }
 void dnd_graphics_overlay_rect(float x,float y,float w,float h,float r,float g,float b,float a) {
@@ -414,17 +425,34 @@ void dnd_graphics_end_frame(void) {
     }
     GX_SetCopyClamp(GX_CLAMP_TOP|GX_CLAMP_BOTTOM);
     int wait_context=dnd_async_app_wait_begin();
-    uint64_t gpu_at=gettime();GX_DrawDone();uint64_t gpu_us=ticks_to_microsecs(gettime()-gpu_at);
+#ifndef DND_NO_TELEMETRY
+    uint64_t gpu_at=gettime();
+#endif
+    GX_DrawDone();
+#ifndef DND_NO_TELEMETRY
+    uint64_t gpu_us=ticks_to_microsecs(gettime()-gpu_at);
+#endif
 #ifdef DND_DEBUG_AUTOMATION
     dnd_automation_published_frame(xfb[fb],mode->fbWidth,mode->xfbHeight);
 #endif
     overlay_serial++;
-    VIDEO_SetNextFramebuffer(xfb[fb]);if(first_frame){first_frame=false;VIDEO_SetBlack(FALSE);}VIDEO_Flush();uint64_t vi_at=gettime();VIDEO_WaitVSync();
+    VIDEO_SetNextFramebuffer(xfb[fb]);if(first_frame){first_frame=false;VIDEO_SetBlack(FALSE);}VIDEO_Flush();
+#ifndef DND_NO_TELEMETRY
+    uint64_t vi_at=gettime();
+#endif
+    VIDEO_WaitVSync();
+#ifndef DND_NO_TELEMETRY
     dnd_performance_frame_waits((uint32_t)gpu_us,(uint32_t)ticks_to_microsecs(gettime()-vi_at));
-    uint64_t gate_at=gettime();dnd_async_app_wait_end(wait_context);
+    uint64_t gate_at=gettime();
+#endif
+    dnd_async_app_wait_end(wait_context);
+#ifndef DND_NO_TELEMETRY
     dnd_performance_gate_wait((uint32_t)ticks_to_microsecs(gettime()-gate_at));
-    dnd_performance_clear_completed();fb^=1;
+#endif
+    dnd_graphics_clear_completed();fb^=1;
+#ifndef DND_NO_TELEMETRY
     if(dnd_performance_visible())dnd_performance_presented(ticks_to_microsecs(gettime()));
+#endif
 #ifdef DND_DEBUG_AUTOMATION
     dnd_automation_frame_boundary();
 #endif

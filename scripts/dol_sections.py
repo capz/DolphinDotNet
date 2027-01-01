@@ -69,7 +69,7 @@ def pad(data):
     return output
 
 
-def memory_report(data):
+def memory_report(data, heap=None, storage="bss"):
     loaded = sections(data, aligned=True)
     bss, bss_size = struct.unpack_from(">II", data, 0xD8)
     text = sum(size for i, _, _, size in loaded if i < 7)
@@ -78,10 +78,18 @@ def memory_report(data):
     # zero bytes only once, just as the loader does.
     overlap = sum(max(0, min(addr + size, bss + bss_size) - max(addr, bss))
                   for _, _, addr, size in loaded)
-    return (f"DOL file bytes: {len(data)}\n"
+    static = text + initialized + bss_size - overlap
+    report = (f"DOL file bytes: {len(data)}\n"
             f"Text bytes: {text}\nInitialized data bytes: {initialized}\n"
             f"BSS bytes: {bss_size}\n"
-            f"Static MEM1 bytes (excluding runtime allocations): {text + initialized + bss_size - overlap}\n")
+            f"Static MEM1 bytes (excluding runtime allocations): {static}\n")
+    if heap is not None:
+        if heap < 0 or storage not in ("bss", "dynamic"):
+            raise ValueError("Invalid managed heap size or storage")
+        location = "included in BSS" if storage == "bss" else "runtime allocation"
+        report += f"Managed heap bytes ({location}): {heap}\n"
+        report += f"Static MEM1 plus managed heap bytes: {static + (heap if storage == 'dynamic' else 0)}\n"
+    return report
 
 
 def largest_symbols(nm, elf):
@@ -105,6 +113,7 @@ def main():
     parser.add_argument("--report", type=Path, help="Write the bundle selection and final GameCube footprint")
     parser.add_argument("--nm", help="PowerPC nm for the largest retained symbols")
     parser.add_argument("--heap", type=int, help="Configured managed heap bytes")
+    parser.add_argument("--heap-storage", choices=("bss", "dynamic"), default="bss")
     args = parser.parse_args()
     try:
         data = args.path.read_bytes()
@@ -114,9 +123,7 @@ def main():
         sections(data, aligned=True)
         if args.report:
             dependencies = args.path.with_name("DEPENDENCIES.txt").read_text(encoding="utf-8")
-            footprint = memory_report(data)
-            if args.heap is not None:
-                footprint += f"Managed heap bytes (included in BSS): {args.heap}\n"
+            footprint = memory_report(data, args.heap, args.heap_storage)
             symbols = "\n" + largest_symbols(args.nm, args.path.with_suffix(".elf")) if args.nm else ""
             args.report.write_text(dependencies + "\n" + footprint + symbols, encoding="utf-8")
             print(footprint, end="")

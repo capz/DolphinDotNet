@@ -80,7 +80,7 @@ static int configure_display_mode(int resolution,int scan,int aa) {
     GX_SetFieldMode(mode->field_rendering,mode->viHeight==2*mode->xfbHeight?GX_ENABLE:GX_DISABLE);
     dnd_draw_backend_viewport(0,0,mode->fbWidth,mode->efbHeight);
     dnd_draw_backend_scissor(0,0,mode->fbWidth,mode->efbHeight);
-    dnd_draw_backend_invalidate_cache();dnd_performance_clear_invalidated();
+    dnd_draw_backend_invalidate_cache();dnd_graphics_clear_invalidated();
     return 0;
 }
 int dnd_graphics_configure_display(int resolution,int scan){return configure_display_mode(resolution,scan,-1);}

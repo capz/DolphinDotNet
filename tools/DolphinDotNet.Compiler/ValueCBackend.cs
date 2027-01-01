@@ -4,7 +4,7 @@ namespace DolphinDotNet.Compiler;
 internal static class ValueCBackend
 {
     public static string EmitProgram(IReadOnlyList<ValueIrMethod> methods,MethodKey entry,CompilationModel model,DependencyGraph graph,
-        IReadOnlyDictionary<MethodKey, IReadOnlyDictionary<int, ManagedSourceLocation>>? sourceLocations = null)
+        IReadOnlyDictionary<MethodKey, IReadOnlyDictionary<int, ManagedSourceLocation>>? sourceLocations = null, bool telemetry=true)
     {
         var b=new StringBuilder();b.AppendLine("#include <stdint.h>\n#include <math.h>\n#include <string.h>\n#include \"dnd_numeric.h\"\n#include \"dnd_managed.h\"\n#include \"dnd_console.h\"\n#include \"dnd_performance.h\"\n#include \"dnd_input.h\"\n#include \"dnd_graphics.h\"\n#include \"dnd_draw.h\"\n#include \"dnd_gx_raw.h\"\n#include \"dnd_storage.h\"\n#include \"dnd_text.h\"\n#include \"dnd_aram.h\"\n#include \"dnd_audio.h\"\n#include \"dnd_platform_player.h\"\n#include \"dnd_model.h\"\nstatic DndManagedHeap *dnd_value_heap;");
         b.AppendLine("static inline float dnd_read_float(const void *p) {float v;memcpy(&v,p,4);return v;}\nstatic inline double dnd_read_double(const void *p) {double v;memcpy(&v,p,8);return v;}\nstatic inline uint64_t dnd_float_bits(double v,bool single) {if(single){float f=(float)v;uint32_t bits;memcpy(&bits,&f,4);return bits;}uint64_t bits;memcpy(&bits,&v,8);return bits;}\nstatic inline double dnd_float_value(uint64_t bits,bool single) {if(single){uint32_t b=(uint32_t)bits;return dnd_read_float(&b);}return dnd_read_double(&bits);}");
@@ -13,6 +13,19 @@ internal static class ValueCBackend
         b.AppendLine("#include \"dnd_network.h\"\n#include \"dnd_platform_entropy.h\"\n#include \"dnd_async.h\"\n#include \"dnd_timing.h\"\n#include \"dnd_dol.h\"\n#include \"dnd_launch.h\"");
         var schedulerPump=methods.SingleOrDefault(m=>m.Key.TypeName=="Dolphin.Threading.Tasks.Scheduler"&&m.Key.Name=="PumpContext");
         var automaticAsync=schedulerPump is not null;
+        if(automaticAsync)
+            b.AppendLine("""
+                /* One application safepoint per eligible block, even with LTO. */
+                #if defined(__GNUC__) && !defined(__clang__) && __GNUC__ >= 9
+                __attribute__((noipa,unused))
+                #elif defined(__GNUC__)
+                __attribute__((noinline,unused))
+                #endif
+                static void dnd_application_poll(void) {
+                    dnd_gc_poll();
+                    dnd_async_poll();
+                }
+                """);
         var usesGraphics=methods.Any(m=>m.Key.TypeName.StartsWith("Dolphin.Graphics.",StringComparison.Ordinal));
         var usesInput=methods.SelectMany(m=>m.Blocks).SelectMany(block=>block.Instructions)
             .Any(i=>i is ValueIrReadButtonsDown || i is ValueIrNativeStorage n && n.Operation.StartsWith("Input",StringComparison.Ordinal));
@@ -75,7 +88,7 @@ internal static class ValueCBackend
         var boundedLeaves=BoundedLeafAnalysis.Analyze(methods,model);
         foreach(var m in methods)
             b.AppendLine(Emit(m,model,Symbol(m.Key),false,stringIds,automaticAsync,
-                sourceLocations is not null ? sourceLocations[m.Key] : null,boundedLeaves.Contains(m.Key)));
+                sourceLocations is not null ? sourceLocations[m.Key] : null,boundedLeaves.Contains(m.Key),telemetry));
         foreach(var type in initializedTypes)
         {
             var cctor=TypeInitializer(type,model)!;
@@ -145,7 +158,7 @@ internal static class ValueCBackend
     }
 
     public static string Emit(ValueIrMethod method,CompilationModel model,string functionName="dnd_value_ir_test",bool includeHeader=true,IReadOnlyDictionary<string,int>? stringIds=null,bool automaticAsync=false,
-        IReadOnlyDictionary<int, ManagedSourceLocation>? sourceLocations=null,bool? omitSafepoints=null)
+        IReadOnlyDictionary<int, ManagedSourceLocation>? sourceLocations=null,bool? omitSafepoints=null,bool telemetry=true)
     {
         var b=new StringBuilder();
         var values=Collect(method).GroupBy(v=>v.Id).Select(g=>g.First()).OrderBy(v=>v.Id).ToArray();
@@ -187,7 +200,21 @@ internal static class ValueCBackend
         }
         foreach(var region in method.ExceptionRegions.Where(r=>r.Kind==ValueIrExceptionRegionKind.Catch))
             b.AppendLine($"  volatile intptr_t dnd_caught_{region.HandlerOffset}=0;");
-        foreach(var v in values)b.AppendLine($"  {(method.ExceptionRegions.Count>0?"volatile ":"")}{ValueStorageCType(v.Kind)} v{v.Id} = 0; (void)v{v.Id};");
+        // Pack only reference-valued SSA temporaries. Keep named debug locals,
+        // struct interiors and incoming argument addresses in the indirect list.
+        // Small frames cost less to register using the ordinary representation.
+        var references=values.Where(v=>v.Kind==IrValueKind.ObjectReference).ToArray();
+        bool compact=!boundedLeaf && sourceLocations is null && references.Length>=8;
+        var qualifier=method.ExceptionRegions.Count>0?"volatile ":"";
+        if(compact)
+        {
+            b.AppendLine($"  {qualifier}intptr_t gc_refs[{references.Length}] = {{0}};");
+            // These are C lvalues, including for edge moves and last-use clears.
+            for(int i=0;i<references.Length;i++)b.AppendLine($"#define v{references[i].Id} gc_refs[{i}]");
+        }
+        foreach(var v in values)
+            if(!compact || v.Kind!=IrValueKind.ObjectReference)
+                b.AppendLine($"  {qualifier}{ValueStorageCType(v.Kind)} v{v.Id} = 0; (void)v{v.Id};");
         foreach(var local in method.Locals){b.AppendLine(local.StorageSize>0?$"  _Alignas(8) uint8_t l{local.Index}[{local.StorageSize}] = {{0}};":$"  {(method.ExceptionRegions.Count>0 || sourceLocations is not null?"volatile ":"")}{(local.Kind is IrValueKind.R4 or IrValueKind.R8?ScalarCType(CilStackKind.Float,local.ScalarSize,local.Unsigned):local.Kind==IrValueKind.I4&&local.ScalarSize>0?ScalarCType(CilStackKind.I4,local.ScalarSize,local.Unsigned):CType(local.Kind))} l{local.Index} = 0;");b.AppendLine($"  (void)l{local.Index};");}
         var valueConstructors=method.Blocks.SelectMany(b=>b.Instructions).OfType<ValueIrValueConstructor>().ToArray();
         foreach(var v in valueConstructors)b.AppendLine($"  _Alignas(8) uint8_t value_{v.Result.Id}[{v.Size}] = {{0}};");
@@ -198,7 +225,8 @@ internal static class ValueCBackend
         var leavePaths=method.Blocks.Where(x=>x.Terminator is ValueIrLeave)
             .Select((x,index)=>(Block:x,Leave:(ValueIrLeave)x.Terminator!,Id:index)).ToArray();
         if(leavePaths.Length>0 || method.Blocks.Any(x=>x.Terminator is ValueIrEndFinally))b.AppendLine("  volatile int32_t dnd_leave_id = -1; volatile int32_t dnd_leave_step = 0; (void)dnd_leave_id; (void)dnd_leave_step;");
-        var roots=values.Where(v=>v.Kind==IrValueKind.ObjectReference).Select(v=>$"(DndObject**)&v{v.Id}").ToList();
+        var roots=new List<string>();
+        if(!compact)roots.AddRange(references.Select(v=>$"(DndObject**)&v{v.Id}"));
         roots.AddRange(method.Locals.Where(l=>l.Kind==IrValueKind.ObjectReference).Select(l=>$"(DndObject**)&l{l.Index}"));
         roots.AddRange(valueConstructors.SelectMany(v=>(v.References??Array.Empty<int>()).Select(o=>$"(DndObject**)(value_{v.Result.Id}+{o})")));
         roots.AddRange(unboxedValues.SelectMany(v=>model.Fields.Values.Where(f=>f.DeclaringType==v.TypeName&&!f.IsStatic).SelectMany(f=>f.IsReference?new[]{f.Offset}:(f.ReferenceOffsets??Array.Empty<int>()).Select(o=>f.Offset+o)).Select(o=>$"(DndObject**)(unbox_{v.Result.Id}+{o})")));
@@ -221,12 +249,14 @@ internal static class ValueCBackend
                 foreach(var offset in argumentStorage[pi].ReferenceOffsets??Array.Empty<int>())
                     roots.Add($"(DndObject**)(arg_{pi+(method.HasThis?1:0)}+{offset})");
         if(boundedLeaf)roots.Clear();
+        bool hasRoots=compact||roots.Count>0;
         if(roots.Count>0)
-        {
             b.AppendLine($"  DndObject **gc_slots[{roots.Count}] = {{ {string.Join(", ",roots)} }};");
+        if(compact)
+            b.AppendLine($"  DndGcFrame gc_frame; dnd_gc_frame_push_compact(&gc_frame, {(roots.Count>0?"gc_slots":"NULL")}, {roots.Count}, gc_refs, {references.Length});");
+        else if(hasRoots)
             b.AppendLine($"  DndGcFrame gc_frame; dnd_gc_frame_push(&gc_frame, gc_slots, {roots.Count});");
-        }
-        var deadReferences=roots.Count>0 && sourceLocations is null
+        var deadReferences=hasRoots && sourceLocations is null
             ?ReferenceLiveness.Analyze(method):null;
         if(method.ExceptionRegions.Count>0)
         {
@@ -248,7 +278,7 @@ internal static class ValueCBackend
                 }
             }
             b.AppendLine("    if (dnd_eh_active) { dnd_eh_pop(&dnd_eh_frame); dnd_eh_active = 0; }");
-            if(roots.Count>0)b.AppendLine("    dnd_gc_frame_pop(&gc_frame);");
+            if(hasRoots)b.AppendLine("    dnd_gc_frame_pop(&gc_frame);");
             b.AppendLine("    dnd_exception_rethrow(); return 0;");
             b.AppendLine("  }");
         }
@@ -260,9 +290,8 @@ internal static class ValueCBackend
             // Keep every loop and potentially allocating/dispatching method
             // cooperative. Bounded primitive leaves cannot collect or yield.
             if(!boundedLeaf) {
-                b.AppendLine("  dnd_gc_poll();");
-                if(automaticAsync&&method.Key.AssemblyName!="DolphinDotNet.Core"&&method.Key.AssemblyName!="DolphinDotNet.GameCube")
-                    b.AppendLine("  dnd_async_poll();");
+                bool application=automaticAsync&&method.Key.AssemblyName!="DolphinDotNet.Core"&&method.Key.AssemblyName!="DolphinDotNet.GameCube";
+                b.AppendLine(application?"  dnd_application_poll();":"  dnd_gc_poll();");
             }
             if(method.ExceptionRegions.Count>0)
             {
@@ -284,7 +313,12 @@ internal static class ValueCBackend
                     case ValueIrAddressOfLocal x:b.AppendLine($"  v{x.Result.Id} = (intptr_t)&l{x.Index};");break;
                     case ValueIrDataToken x:b.AppendLine($"  static const struct {{uint32_t size;uint8_t data[{x.Data.Length}];}} data_{x.Result.Id}={{ {x.Data.Length}u,{{ {string.Join(",",x.Data.Select(v=>v.ToString()))} }} }};v{x.Result.Id}=(intptr_t)&data_{x.Result.Id};");break;
                     case ValueIrInitializeArray x:b.AppendLine($"  {{ DndArray *a=(DndArray*)v{x.Array.Id};const uint32_t *size=(const uint32_t*)v{x.Data.Id};const uint8_t *data=(const uint8_t*)(size+1);if(dnd_require_object_fast((DndObject*)a)){{if(a->elements_are_references||a->element_size>8u||(size_t)a->element_size*a->length>*size)dnd_exception_throw(DND_EXCEPTION_ARGUMENT,\"Invalid array initializer.\");else for(uint32_t i=0;i<a->length;i++){{uint64_t scalar=0;for(uint32_t j=0;j<a->element_size;j++)scalar|=(uint64_t)data[(size_t)i*a->element_size+j]<<(8*j);(void)dnd_array_store_scalar(a,i,scalar,a->element_size);}} }} }}");break;
-                    case ValueIrNativeStorage x: NativeStorageBindings.Emit(b,x);break;
+                    case ValueIrNativeStorage x:
+                        // These internal notifications are emitted from ordinary Task and Timer
+                        // methods. The scheduler itself does not consume them.
+                        if(telemetry || x.Operation is not ("AsyncWaitSkipped" or "AsyncTimerLate"))
+                            NativeStorageBindings.Emit(b,x);
+                        break;
                     case ValueIrDefaultComparison x: b.AppendLine($"  v{x.Result.Id} = {ComparisonBindings.Expression(x,model)};");break;
                     case ValueIrNullableInit x:
                     {
@@ -562,8 +596,9 @@ internal static class ValueCBackend
             }
             if (sourceLocations is not null)
                 EmitLineDirective(b, sourceLocations, block.Terminator?.CilOffset ?? -1);
-            EmitTerminator(b,method,block,model,leavePaths.Select(x=>(x.Block.Id,x.Leave,x.Id)).ToArray(),roots.Count>0);
+            EmitTerminator(b,method,block,model,leavePaths.Select(x=>(x.Block.Id,x.Leave,x.Id)).ToArray(),hasRoots);
         }
+        if(compact)foreach(var v in references)b.AppendLine($"#undef v{v.Id}");
         if (sourceLocations is not null) b.AppendLine("#line 1 \"generated_program.c\"");
         b.AppendLine("}");
         return b.ToString();

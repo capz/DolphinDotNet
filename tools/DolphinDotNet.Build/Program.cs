@@ -24,7 +24,7 @@ internal static class Driver
                     "  doctor [--backend Auto|Native|Docker] [--dolphin PATH] [--build-only true]\n" +
                     "  build --assembly DLL --compiler DLL --native-directory DIR --dol DOL --elf ELF --run-config JSON\n" +
                     "        [--backend Auto|Native|Docker] [--dolphin PATH] [--user-directory DIR] [--jobs N]\n" +
-                     "        [--native-features LIST] [--native-sources FILES] [--managed-heap-bytes BYTES] [--model-package-compaction true|false] [--sample-controls true|false] [--debug-symbols true|false] [--gdb-transport Off|Tcp|UsbGecko] [--gdb-channel 0|1] [--gdb-ip IPv4] [--gdb-netmask IPv4] [--gdb-gateway IPv4] [--gdb-port PORT]\n" +
+                     "        [--native-features LIST] [--telemetry true|false] [--native-sources FILES] [--managed-heap-bytes BYTES] [--model-package-compaction true|false] [--sample-controls true|false] [--debug-symbols true|false] [--gdb-transport Off|Tcp|UsbGecko] [--gdb-channel 0|1] [--gdb-ip IPv4] [--gdb-netmask IPv4] [--gdb-gateway IPv4] [--gdb-port PORT]\n" +
                     "  run --config JSON [--dolphin PATH] [--gdb-port PORT]");
                 return 0;
             }
@@ -89,7 +89,7 @@ internal static class Driver
             if (args[0] is not ("build" or "doctor")) throw new ArgumentException("Unknown command: " + args[0]);
             Allow(options, args[0] == "doctor" ? ["backend", "dolphin", "build-only"] :
                 ["assembly", "compiler", "native-directory", "dol", "elf", "run-config", "backend", "dolphin", "user-directory", "jobs",
-                  "native-features", "native-sources", "managed-heap-bytes", "model-package-compaction", "sample-controls", "debug-symbols", "gdb-transport", "gdb-channel", "gdb-ip", "gdb-netmask", "gdb-gateway", "gdb-port"]);
+                  "native-features", "telemetry", "native-sources", "managed-heap-bytes", "model-package-compaction", "sample-controls", "debug-symbols", "gdb-transport", "gdb-channel", "gdb-ip", "gdb-netmask", "gdb-gateway", "gdb-port"]);
             var extraSources = Get("native-sources").Split('|', StringSplitOptions.RemoveEmptyEntries)
                 .Select(Path.GetFullPath).ToArray();
             if (!bool.TryParse(Get("model-package-compaction", "false"), out bool modelPackageCompaction))
@@ -130,6 +130,8 @@ internal static class Driver
                 throw new ArgumentException("--gdb-channel requires --gdb-transport UsbGecko.");
             if (gdbUsb && Get("gdb-channel", "1") is not ("0" or "1"))
                 throw new ArgumentException("USB Gecko channel must be 0 (slot A) or 1 (slot B).");
+            if (!bool.TryParse(Get("telemetry", "true"), out bool telemetry))
+                throw new ArgumentException("--telemetry must be true or false.");
             if (!bool.TryParse(Get("debug-symbols", "false"), out bool debugSymbols))
                 throw new ArgumentException("--debug-symbols must be true or false.");
             if (!bool.TryParse(Get("sample-controls", "false"), out bool sampleControls))
@@ -201,6 +203,7 @@ internal static class Driver
             var dotnet = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet";
             var compilerArgs = new List<string> { compiler!, "--bundle", assembly!, native! };
             if (options.TryGetValue("native-features", out var features)) compilerArgs.AddRange(["--native-features", features]);
+            if (!telemetry) compilerArgs.Add("--no-telemetry");
             if (sampleControls) compilerArgs.Add("--sample-controls");
             if (debugSymbols) compilerArgs.Add("--debug-symbols");
             if (gdbUsb) compilerArgs.AddRange(["--gdb-usb", Get("gdb-channel", "1")]);

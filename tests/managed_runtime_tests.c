@@ -320,7 +320,75 @@ static void reverse_graph_contracts(void) {
     dnd_gc_frame_pop(&frame);
 }
 
+static void check_compact_recursion(DndManagedHeap *heap, int depth) {
+    volatile intptr_t refs[8] = {0};
+    DndGcFrame frame;
+    dnd_gc_frame_push_compact(&frame, NULL, 0, refs, 8);
+    refs[7] = (intptr_t)dnd_object_new(heap, &NODE_TYPE);
+    assert(refs[7]);
+    ((TestNode *)refs[7])->value = depth;
+    if (depth) check_compact_recursion(heap, depth - 1);
+    dnd_gc_collect(heap, NULL);
+    assert(((TestNode *)refs[7])->value == depth);
+    dnd_gc_frame_pop(&frame);
+}
+
+static void compact_frame_contracts(void) {
+    /* The collector mutates both during the setjmp/longjmp test below. */
+    static uint8_t memory[4096];
+    static DndManagedHeap heap;
+    dnd_managed_heap_init(&heap, memory, sizeof(memory));
+    dnd_gc_set_stress(true);
+    check_compact_recursion(&heap, 8);
+    dnd_gc_collect(&heap, NULL);
+    assert(heap.used == 0);
+
+    DndExecutionContext suspended = {0}, executing = {0};
+    DndObject *indirect = NULL;
+    DndObject **slots[] = { &indirect };
+    volatile intptr_t refs[8] = {0};
+    DndGcFrame frame;
+    dnd_gc_frame_push_compact(&frame, slots, 1, refs, 8);
+    indirect = dnd_object_new(&heap, &NODE_TYPE);
+    refs[2] = (intptr_t)dnd_object_new(&heap, &NODE_TYPE);
+    ((TestNode *)refs[2])->child = dnd_object_new(&heap, &NODE_TYPE);
+    ((TestNode *)((TestNode *)refs[2])->child)->value = 71;
+    assert(dnd_context_switch(&suspended, &executing));
+    assert(dnd_context_register(&suspended));
+    dnd_gc_collect(&heap, NULL);
+    assert(dnd_managed_heap_stats(&heap).live_blocks == 3);
+    assert(dnd_context_switch(&executing, &suspended));
+    dnd_context_unregister(&suspended);
+    assert(indirect->type == &NODE_TYPE);
+    assert(((TestNode *)((TestNode *)refs[2])->child)->value == 71);
+
+    DndEhFrame eh;
+    dnd_eh_push(&eh);
+    if (setjmp(eh.environment) == 0) {
+        volatile intptr_t inner[8] = {0};
+        DndGcFrame nested;
+        dnd_gc_frame_push_compact(&nested, NULL, 0, inner, 8);
+        inner[0] = (intptr_t)dnd_object_new(&heap, &NODE_TYPE);
+        refs[1] = (intptr_t)dnd_object_new(&heap, &NODE_TYPE);
+        dnd_exception_throw(DND_EXCEPTION_OPERATION_CANCELED, "cancel");
+        assert(0);
+    }
+    dnd_eh_pop(&eh);
+    assert(dnd_exception_kind() == DND_EXCEPTION_OPERATION_CANCELED);
+    dnd_exception_clear();
+    dnd_gc_collect(&heap, NULL);
+    assert(dnd_managed_heap_stats(&heap).live_blocks == 4);
+    refs[2] = 0;
+    dnd_gc_collect(&heap, NULL);
+    assert(dnd_managed_heap_stats(&heap).live_blocks == 2);
+    dnd_gc_frame_pop(&frame);
+    dnd_gc_collect(&heap, NULL);
+    assert(heap.used == 0);
+    dnd_gc_set_stress(false);
+}
+
 int main(void) {
+    compact_frame_contracts();
     allocator_fragmentation_contracts();
     heap_accounting_contracts();
     reverse_graph_contracts();

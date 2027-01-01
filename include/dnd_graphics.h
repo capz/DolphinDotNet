@@ -5,6 +5,11 @@ int dnd_graphics_configure_quality(int resolution,int scan,int aa);
 int dnd_graphics_display_stat(int kind);
 int dnd_graphics_next_part(void);
 #include <stdbool.h>
+#include <stdint.h>
+void dnd_graphics_frame_reuse(int enabled);
+bool dnd_graphics_begin_clear(uint32_t color);
+void dnd_graphics_clear_completed(void);
+void dnd_graphics_clear_invalidated(void);
 void dnd_graphics_init(void);
 void dnd_graphics_model_begin(void);
 void dnd_graphics_model_end(void);
