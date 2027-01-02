@@ -87,7 +87,9 @@ void GX_SetTevIndirect(int stage,int indstage,int format,int bias,int matrix,int
 #define GX_NEAR_MIP_NEAR 2
 #define GX_PERSPECTIVE 0
 #define GX_ORTHOGRAPHIC 1
+#define GX_VA_PTNMTXIDX 0
 #define GX_VA_NRM 10
+void GX_CallDispList(void *list,u32 bytes);
 #define GX_NRM_XYZ 0
 void GX_LoadNrmMtxImm(Mtx m,u32 id);
 void GX_Normal3f32(float x,float y,float z);

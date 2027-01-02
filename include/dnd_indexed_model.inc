@@ -2,11 +2,12 @@
  * fixed-point UVs and optional snorm8 normals. Evaluated skins provide native
  * float position/normal pairs independently of the source attribute stride. */
 static bool indexed_model(const DndMesh *mesh,const DndMaterial *material,
-                          const float mv[16],const float normal[16],bool custom_scene,bool animated,const float *skin,unsigned bindings) {
+                          const float mv[16],const float normal[16],bool custom_scene,bool animated,const float *skin,unsigned bindings,
+                          const DndRigidSkin *rigid,unsigned mi) {
   (void)bindings;
 #if !defined(DND_INDEXED_MODELS) || DND_INDEXED_MODELS
   bool lit=!(material->mode&2);
-  if(!indexed_models_enabled||(mesh->skin>=0&&!skin)||mesh->vertices>65536||animated||custom_scene)return false;
+  if(!rigid&&(!indexed_models_enabled||(mesh->skin>=0&&!skin)||mesh->vertices>65536||animated||custom_scene))return false;
   bool packed=mesh->stride!=80, mm=mesh->stride==16;
   bool colors=!mesh->uniform_color;
   if (colors) {
@@ -15,7 +16,7 @@ static bool indexed_model(const DndMesh *mesh,const DndMaterial *material,
   }
   if (lit && mm) return false; /* Implicit +Y normal has no GX array. */
   float scale=1;
-  if(lit){
+  if(lit&&!rigid){
     if(!skin&&!mesh->unit_normals)return false; /* Evaluated skin normals are normalized. */
     /* Rows of inverse(modelview) are columns of its normal matrix. Normalize
      * one common scale once, preserving mirrors. GX does not normalize input
@@ -40,10 +41,12 @@ static bool indexed_model(const DndMesh *mesh,const DndMaterial *material,
   u8 *channels=(u8*)&tint;
   for(int c=0;c<4;c++)channels[c]=(u8)(mesh->color[c]*material->color[c]*255);
   GX_SetChanMatColor(GX_COLOR0A0,tint);
-  if(lit){
-    Mtx matrix;
-    for(int r=0;r<3;r++)for(int c=0;c<4;c++)matrix[r][c]=c<3?normal[r*4+c]*scale:0;
-    GX_LoadNrmMtxImm(matrix,GX_PNMTX0);
+  if(lit&&!custom_scene){
+    if(!rigid){
+      Mtx matrix;
+      for(int r=0;r<3;r++)for(int c=0;c<4;c++)matrix[r][c]=c<3?normal[r*4+c]*scale:0;
+      GX_LoadNrmMtxImm(matrix,GX_PNMTX0);
+    }
     /* Equivalent camera-space diffuse headlight, within GX's 8-bit lighting
      * precision. RGB ambient/diffuse sum to 255; alpha is never lit. */
     if(!model_batch_active||!model_batch_light_ready){
@@ -58,6 +61,7 @@ static bool indexed_model(const DndMesh *mesh,const DndMaterial *material,
   GX_SetChanCtrl(GX_COLOR0,lit?GX_ENABLE:GX_DISABLE,GX_SRC_REG,source,
                  lit?GX_LIGHT0:GX_LIGHTNULL,lit?GX_DF_CLAMP:GX_DF_NONE,GX_AF_NONE);
   GX_SetChanCtrl(GX_ALPHA0,GX_DISABLE,GX_SRC_REG,source,GX_LIGHTNULL,GX_DF_NONE,GX_AF_NONE);
+  if(custom_scene)dnd_draw_backend_scene_source(lit,frame_view,!colors);
   GX_ClearVtxDesc();if(!model_batch_active||!model_batch_vertex_ready||batch_mesh!=mesh||batch_skin!=skin){GX_InvVtxCache();model_batch_vertex_ready=true;batch_mesh=mesh;batch_skin=skin;}
   unsigned fmt=packed?GX_VTXFMT1:GX_VTXFMT0;
   if(mm){
@@ -66,6 +70,7 @@ static bool indexed_model(const DndMesh *mesh,const DndMaterial *material,
       matrix[r][c]=mv[4*c+r]*(c==3?1.f:.001f);
     GX_LoadPosMtxImm(matrix,GX_PNMTX0);
   }
+  if(rigid)GX_SetVtxDesc(GX_VA_PTNMTXIDX,GX_DIRECT);
   GX_SetVtxDesc(GX_VA_POS,GX_INDEX16);
   GX_SetVtxAttrFmt(fmt,GX_VA_POS,GX_POS_XYZ,mm?GX_S16:GX_F32,0);
   GX_SetArray(GX_VA_POS,skin?(void*)skin:(void*)mesh->data,skin?24:mesh->stride);
@@ -91,7 +96,13 @@ static bool indexed_model(const DndMesh *mesh,const DndMaterial *material,
     GX_SetVtxAttrFmt(fmt,GX_VA_TEX0,GX_TEX_ST,packed?GX_U16:GX_F32,0);
     GX_SetArray(GX_VA_TEX0,(void*)(mesh->data+(packed?(mm?8:16):24)),mesh->stride);
   }
-  for(unsigned first=0;first<mesh->indices;){
+  if(rigid){
+    const DndRigidList *list=&rigid->lists[mi];
+    const unsigned char *data=(const unsigned char*)rigid+list->offset;
+    bool group=rigid_group!=NULL;
+    GX_CallDispList((void*)(data+(group?list->single_bytes:0)),group?list->group_bytes:list->single_bytes);
+    dnd_performance_add_draw(bindings);
+  }else for(unsigned first=0;first<mesh->indices;){
     unsigned count=mesh->indices-first;if(count>65535)count=65535;
     GX_Begin(GX_TRIANGLES,fmt,(u16)count);
     dnd_performance_add_draw(first==0?bindings:0);
@@ -107,6 +118,6 @@ static bool indexed_model(const DndMesh *mesh,const DndMaterial *material,
   }
   return true;
 #else
-  (void)mv;(void)mesh;(void)material;(void)normal;(void)custom_scene;(void)animated;(void)skin;(void)bindings;return false;
+  (void)rigid;(void)mi;(void)mv;(void)mesh;(void)material;(void)normal;(void)custom_scene;(void)animated;(void)skin;(void)bindings;return false;
 #endif
 }

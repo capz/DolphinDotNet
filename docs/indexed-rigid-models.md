@@ -5,7 +5,7 @@ geometry uses millimetres or float positions. For lit 24-byte vertices the
 normal matrix compensates for GX decoding signed bytes with six fractional bits
 by multiplying the matrix scale by 64/127. A texture matrix maps unsigned UVs
 to the unit interval. The 80-byte float layout uses a separate vertex format.
-Each triangle corner uses a 16-bit reference per indexed attribute. Skinned models bind
+Each triangle corner uses a 16-bit reference per indexed attribute. CPU-skinned models bind
 the already evaluated native position/normal pairs at a 24-byte stride, keeping
 UVs in the immutable package. The renderer flushes pose buffers after evaluation,
 before any render pass. It reuses existing buffers without expanding geometry
@@ -48,3 +48,33 @@ conditions, lit/unlit evaluated skin buffers and allocation stability. Loader, A
 stress tests exercise the unchanged residency/lifetime contracts. Dolphin/real
 GameCube measurements are still needed to establish performance; no hardware
 frame-time claim follows from a host recording test.
+
+## Shared command memory
+
+[Explicit rigid preparation](model-assets-runtime.md#rigid-skins-on-gx) stores
+only matrix selectors and attribute indices in shared GX display lists. Pose
+evaluation stops at the global node transforms. Each draw uploads the view,
+world, current joint and inverse bind product plus the inverse-transpose normal
+matrix for lit materials. GX reads bind vertices from the immutable package.
+The model uses its existing scene lights, fog, texture stages and alpha state.
+Nonuniform scale can change brightness because GX has one normal scale per
+joint. Use uniform scale for precise lighting.
+
+The command budget and remaining model budget both limit `Model.NativeBytes`
+growth. Round each term marked `align32` up to 32 bytes.
+
+* Ownership and metadata cost `32 + align32(12 + 12 * meshCount)` bytes once.
+* Each list costs `align32(3 + copies * indexCount * (1 + 2 * attributeCount))`
+  bytes. Count the position, normal when lit, varying color and UV when textured.
+* Each mesh needs one single-copy list. Extra lists are optional for opaque
+  meshes fitting a full group within 65,535 submitted indices. If the combined
+  lists exceed either budget, preparation tries single-copy lists alone.
+
+Single draws, incomplete groups, disabled model state caching and alpha blends
+use the single-copy list. Commands stay allocated during ARAM unload and
+contain no package addresses. Releasing the last model reference frees them.
+Each instance saves the CPU skin output (24 bytes per vertex), joint workspace
+(128 bytes per joint of the largest skin), their allocation overhead and
+the mesh pointer table. Pose and animation state remain independent. Native
+`DND_INDEXED_MODELS=0` builds decline preparation. The runtime diagnostic
+`dnd_model_indexed_path` only switches the ordinary renderer.

@@ -176,10 +176,18 @@ void dnd_draw_backend_external(void){}
 void dnd_draw_backend_flush(void *p,int n,int i){(void)p;(void)n;(void)i;}
 bool dnd_draw_backend_immediate_ready(void){return true;}
 void GX_LoadProjectionMtx(Mtx44 p,int kind){(void)p;(void)kind;}
-void GX_LoadPosMtxImm(Mtx m,int slot){state.world_x=m[0][3];(void)slot;}
+static Mtx palette_positions[10],palette_normals[10];
+static bool palette_selector;
+void GX_LoadPosMtxImm(Mtx m,int slot){
+ assert(slot>=0&&slot<30&&slot%3==0);
+ memcpy(palette_positions[slot/3],m,sizeof(Mtx));state.world_x=m[0][3];
+}
 void GX_SetCurrentMtx(int slot){(void)slot;}
-void GX_ClearVtxDesc(void){packed_normals=vertex_colors=0;}
-void GX_SetVtxDesc(int attribute,int mode){if(attribute==GX_VA_CLR0)vertex_colors=mode==GX_INDEX16;}
+void GX_ClearVtxDesc(void){packed_normals=vertex_colors=0;palette_selector=false;}
+void GX_SetVtxDesc(int attribute,int mode){
+ if(attribute==GX_VA_CLR0)vertex_colors=mode==GX_INDEX16;
+ if(attribute==GX_VA_PTNMTXIDX)palette_selector=mode==GX_DIRECT;
+}
 void GX_SetVtxAttrFmt(int format,int attribute,int components,int type,int frac){if(attribute==GX_VA_NRM)packed_normals=type==GX_S8;(void)format;(void)components;(void)frac;}
 void GX_SetNumChans(int count){(void)count;}
 void GX_SetChanCtrl(int channel,int enable,int ambient,int material,int lights,int diffuse,int attenuation){
@@ -290,6 +298,7 @@ static void submission_boundaries(DndArray *camera,const unsigned char *data,con
  }
  assert(dnd_model_state_cache(1)==1);memcpy(dnd_instances,saved,sizeof(saved));free(instances);free(ids);free(worlds);
 }
+#include "model_rigid_gx.inc"
 int main(void) {
  assert(dnd_model_indexed_path(-1)==1&&dnd_model_indexed_path(0)==0&&dnd_model_indexed_path(1)==1&&dnd_model_indexed_path(2)<0);
  DndEffectAlpha custom_indirect={.indirect_matrix={0,0,0,0,.001f,.015f},.indirect_exponent=2,.indirect_bias=7,.indirect_enabled=1};
@@ -622,9 +631,18 @@ int main(void) {
  assert(dnd_draw_release(dual_alpha_effect)==0&&dnd_draw_release(alpha_effect)==0&&dnd_draw_release(short_effect)==0&&dnd_draw_release(textured)==0&&dnd_draw_release(replacement)==0&&dnd_draw_release(wrong)==0);
  assert(dnd_draw_total_bytes()==0&&dnd_draw_live()==0);
  assert(indirect_resets>=restores);
- dnd_instances[0]=dnd_instances[1]=NULL;free(world);free(camera);
+ dnd_instances[0]=dnd_instances[1]=NULL;
+ rigid_checks(camera,&texture,1,10,1024,false);
+ rigid_checks(camera,&texture,5,2,1024,false);
+ rigid_checks(camera,&texture,10,1,1024,false);
+ rigid_checks(camera,&texture,5,1,96,false);
+ rigid_checks(camera,&texture,5,1,1024,true);
+ free(world);free(camera);
  puts("Model GX effect selection, alpha, geometry, preflight and lifetime passed.");return 0;
 }
 
-void GX_LoadNrmMtxImm(Mtx m,u32 id){memcpy(indexed_normal,m,sizeof(indexed_normal));(void)id;}
+void GX_LoadNrmMtxImm(Mtx m,u32 id){
+ assert(id<30&&id%3==0);
+ memcpy(indexed_normal,m,sizeof(indexed_normal));memcpy(palette_normals[id/3],m,sizeof(Mtx));
+}
 void GX_Normal3f32(float x,float y,float z){assert(isfinite(x)&&isfinite(y)&&isfinite(z));scene_normals++;}

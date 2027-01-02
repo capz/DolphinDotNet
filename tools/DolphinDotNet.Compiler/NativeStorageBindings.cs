@@ -22,6 +22,8 @@ internal static class NativeStorageBindings
         ["ModelDrawEffect"]=("dnd_model_draw_effect","iai",false),
         ["Publish"]=("dnd_corpus_publish","iiiis",false),
         ["Finish"]=("dnd_corpus_finish","iiii",false),
+        ["ModelPrepareRigidSkin"]=("dnd_model_prepare_rigid_skin","ii",false),
+        ["ModelDrawRigidModels"]=("dnd_model_draw_rigid_models","aai",false),
         ["ModelDrawModels"]=("dnd_model_draw_models","aai",false),
         ["ModelDrawMaterial"]=("dnd_model_draw_material","iaiiiifi",false),
         ["ModelDrawAnimated"]=("dnd_model_draw_animated","iaa",false),
@@ -350,7 +352,7 @@ internal static class NativeStorageBindings
             "ModelBeginObj" or "ModelBeginGlb" or "ModelBeginFzero" or "ModelBeginFormat" or
                 "ModelBeginPsoEpisode3" or "ModelBeginPso" or "ModelBeginScene" or "ModelJ3dMemory" => "model-import",
             "ModelTrs" or "ModelMultiply" or "ModelPosition" or "ModelTranslate" or "ModelRotate" or "ModelCamera" => "transform",
-            "ModelDrawEffect" or "ModelDrawModels" or "ModelDrawMaterial" or "ModelDrawAnimated" or
+            "ModelDrawEffect" or "ModelDrawModels" or "ModelDrawRigidModels" or "ModelDrawMaterial" or "ModelDrawAnimated" or
                 "ModelDrawAnimatedShapes" or "ModelDraw" or "ModelFrameBegin" or "ModelFrameEnd" => "model-draw",
             "ModelResidencyBegin" or "ModelResidencyStep" or "ModelResidencyStat" => "model-residency",
             "ConsoleSoundRead" or "ConsoleSoundWrite" => "timing",
@@ -388,7 +390,7 @@ internal static class NativeStorageBindings
         // Publication, allocation and every other texture/GX operation require
         // the application executor. Keep this list deliberately restrictive.
         bool detachedTextureCopy = call.Operation is "TextureStageArray" or "TextureStageBuffer";
-        if(call.Operation.StartsWith("Device",StringComparison.Ordinal)||call.Operation.StartsWith("Buffer",StringComparison.Ordinal)||call.Operation.StartsWith("Draw",StringComparison.Ordinal)||(!detachedTextureCopy && call.Operation.StartsWith("Texture",StringComparison.Ordinal))||call.Operation.StartsWith("Mesh",StringComparison.Ordinal)||call.Operation.StartsWith("Canvas",StringComparison.Ordinal)||call.Operation=="NativeObjectSize"||call.Operation.StartsWith("Graphics",StringComparison.Ordinal)||call.Operation.StartsWith("Input",StringComparison.Ordinal)||(call.Operation.StartsWith("Audio",StringComparison.Ordinal)&&call.Operation is not ("AudioSystemBegin" or "AudioSystemStep" or "AudioSystemDispose" or "AudioInit" or "AudioBegin" or "AudioBeginMemory" or "AudioBeginMenu" or "AudioBeginSource" or "AudioStep" or "AudioDispose" or "AudioStat"))||call.Operation=="AssetCompatReport"||call.Operation is "ModelDrawModels" or "ModelDraw" or "ModelDrawEffect" or "ModelDrawMaterial" or "ModelFrameBegin" or "ModelFrameEnd" or "PlatformReset" or "HardwareProbe" or "HardwareId")
+        if(call.Operation.StartsWith("Device",StringComparison.Ordinal)||call.Operation.StartsWith("Buffer",StringComparison.Ordinal)||call.Operation.StartsWith("Draw",StringComparison.Ordinal)||(!detachedTextureCopy && call.Operation.StartsWith("Texture",StringComparison.Ordinal))||call.Operation.StartsWith("Mesh",StringComparison.Ordinal)||call.Operation.StartsWith("Canvas",StringComparison.Ordinal)||call.Operation=="NativeObjectSize"||call.Operation.StartsWith("Graphics",StringComparison.Ordinal)||call.Operation.StartsWith("Input",StringComparison.Ordinal)||(call.Operation.StartsWith("Audio",StringComparison.Ordinal)&&call.Operation is not ("AudioSystemBegin" or "AudioSystemStep" or "AudioSystemDispose" or "AudioInit" or "AudioBegin" or "AudioBeginMemory" or "AudioBeginMenu" or "AudioBeginSource" or "AudioStep" or "AudioDispose" or "AudioStat"))||call.Operation=="AssetCompatReport"||call.Operation is "ModelDrawModels" or "ModelDrawRigidModels" or "ModelDraw" or "ModelDrawEffect" or "ModelDrawMaterial" or "ModelFrameBegin" or "ModelFrameEnd" or "PlatformReset" or "HardwareProbe" or "HardwareId")
             b.AppendLine("  dnd_async_require_application_thread();");
         if(call.Operation=="Publish")
             b.AppendLine("  extern void dnd_corpus_publish(int,int,int,int,DndString*);");

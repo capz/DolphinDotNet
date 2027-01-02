@@ -29,6 +29,27 @@ public sealed partial class Renderer
         } finally {for(int i=0;i<count;i++)meshWorlds[i]=null!;}
 
     }
+    /// <summary>Submit independently posed instances of prepared models using
+    /// the reserved mesh capacity. Opaque meshes can use one palette per group.
+    /// Blended meshes retain global back-to-front ordering.</summary>
+    public void DrawRigidModels(ModelInstance[] instances,Transform[] transforms,int first,int count)
+    {
+        if(!active)throw new InvalidOperationException("Begin a 3D pass first.");
+        if(instances==null||transforms==null)throw new ArgumentNullException();
+        if(first<0||count<0||count>meshTokens.Length||first>instances.Length-count||first>transforms.Length-count)
+            throw new ArgumentOutOfRangeException("count");
+        if(count==0)return;
+        try {
+            for(int i=0;i<count;i++){
+                var instance=instances[first+i];var transform=transforms[first+i];
+                if(instance==null||transform==null)throw new ArgumentException("Null model instance or transform.");
+                instance.Check();meshTokens[i]=instance.Token;meshWorlds[i]=transform.WorldMatrix;
+            }
+            if(optionsActive){GraphicsDevice.Check(NativeGraphics.RenderMaterial(null),"Cannot reset sampling.");optionsActive=false;}
+            GraphicsDevice.Check(NativeModel.ModelDrawRigidModels(meshTokens,meshWorlds,count),
+                "Invalid rigid batch. Prepare models before creating instances and submit at most 4096 meshes.");
+        } finally {for(int i=0;i<count;i++)meshWorlds[i]=null!;}
+    }
     /// <summary>Submit prepared ordered color/UV passes with one managed/native
     /// crossing. Keeps each GX draw and the caller's material state unchanged.</summary>
     public void DrawMeshPasses(MeshPasses passes,Material material,Transform transform)

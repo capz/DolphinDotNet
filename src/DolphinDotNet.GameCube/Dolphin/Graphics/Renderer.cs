@@ -9,7 +9,7 @@ public sealed partial class Renderer
     private bool ownsFrame, active;
     public Renderer() : this(GraphicsDevice.Default) { }
     public Renderer(GraphicsDevice device):this(device,0){}
-    /// <summary>Reserve 1–128 distinct-transform meshes for DrawMeshes; zero omits bulk staging.</summary>
+    /// <summary>Reserve 1–128 slots for DrawMeshes and DrawRigidModels; zero omits bulk staging.</summary>
     public Renderer(GraphicsDevice device,int meshBatchCapacity){if(meshBatchCapacity<0||meshBatchCapacity>128)throw new ArgumentOutOfRangeException("meshBatchCapacity");this.device=device ?? throw new ArgumentNullException("device");meshTokens=new int[meshBatchCapacity];meshWorlds=new float[meshBatchCapacity][];}
     public void Begin3D(Camera camera)
     {

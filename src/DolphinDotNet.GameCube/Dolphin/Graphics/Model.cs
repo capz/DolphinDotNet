@@ -39,6 +39,20 @@ public sealed class Model : IDisposable
     public bool IsResident {get{Check();return NativeModel.ModelStat(Token,0)==1;}}
     /// <summary>Bit zero is Original. Bits 1-7 identify approved TNT1 tint slots.</summary>
     public int TintMask {get{CheckInstanceUse();return NativeModel.ModelStat(Token,9);}}
+    /// <summary>Between frames before creating instances, opt into one joint per
+    /// vertex and shared GX commands. The budget includes command allocation
+    /// overhead. Returns 1, 5 or 10 joints, or zero without changing the model.
+    /// Successful plans last for the model lifetime, including ARAM transitions.</summary>
+    public int PrepareRigidSkin(int commandBudgetBytes)
+    {
+        Check();
+        if(busy||commandBudgetBytes<=0)return 0;
+        return NativeModel.ModelPrepareRigidSkin(Token,commandBudgetBytes);
+    }
+    /// <summary>Zero for CPU-skinned models.</summary>
+    public int RigidSkinJoints {get{Check();return NativeModel.ModelStat(Token,10);}}
+    /// <summary>Maximum compatible copies per opaque primitive. Zero when unprepared.</summary>
+    public int RigidSkinCopies {get{Check();return NativeModel.ModelStat(Token,11);}}
     public int NativeBytes {get{Check();return NativeModel.ModelStat(Token,1);}}
     public int AramBytes {get{Check();return cold==null?0:cold.Length;}}
     /// <summary>Immutable source length; ARAM snapshots round this up to 32 bytes.</summary>

@@ -117,6 +117,7 @@ void dnd_draw_backend_imported_sampler(void *object,int slot,int levels,int line
 void dnd_draw_backend_options(const float *settings,int scene);
 bool dnd_draw_backend_scene_active(void);
 void dnd_draw_backend_scene(int lit,const float *view);
+void dnd_draw_backend_scene_source(int lit,const float *view,bool register_color);
 int dnd_mesh_draw_many(DndArray *meshes,DndArray *worlds,int count,int tex,int secondary,uint32_t color,int flags,float cutoff,int effect);
 int dnd_mesh_draw_batch(DndArray *mesh_tokens,int count,int tex,int secondary,DndArray *world,uint32_t color,int flags,float cutoff,int effect);
 int dnd_model_draw_material(int token,DndArray *world,int tex,int secondary,uint32_t color,int flags,float cutoff,int effect);

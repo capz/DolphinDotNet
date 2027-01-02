@@ -196,16 +196,16 @@ void dnd_model_drop_vertices(DndInstance *in) {
       in->vertices[i] = NULL;
     }
 }
+void dnd_rigid_matrix(float out[16],const DndInstance *in,const DndMesh *mesh,unsigned j) {
+  const unsigned char *joint=in->model->skin[mesh->skin].data+j*68;
+  float bind[16];
+  for(int k=0;k<16;k++)bind[k]=dnd_model_f32(joint+4+k*4);
+  dnd_model_multiply(out,in->global+dnd_model_u32(joint)*16,bind);
+}
 static bool skin_joint(DndInstance *in, unsigned mesh_index, unsigned j) {
-  DndModel *m = in->model;
-  DndSkin *skin = &m->skin[m->mesh[mesh_index].skin];
-  const unsigned char *joint = skin->data + j * 68;
   float (*palette)[16] = (float (*)[16])in->workspace;
   float (*normal)[16] = (float (*)[16])(in->workspace + in->palette_joints * 16);
-  float bind[16];
-  for (int k = 0; k < 16; k++)
-    bind[k] = dnd_model_f32(joint + 4 + k * 4);
-  dnd_model_multiply(palette[j], in->global + dnd_model_u32(joint) * 16, bind);
+  dnd_rigid_matrix(palette[j],in,&in->model->mesh[mesh_index],j);
   return dnd_model_inverse(normal[j], palette[j]);
 }
 static void skin_vertex(DndInstance *in, unsigned mesh_index, unsigned vertex) {
@@ -251,8 +251,16 @@ int dnd_model_skin_prepare_step(DndInstance *in, DndSkinPrepareProgress *p,
   if (!in || !in->model || !p || !maximum_work || dnd_device_active())
     return -1;
   DndModel *m = in->model;
-  if (p->phase > SKIN_FINISHED || p->mesh > m->meshes || !in->vertices)
+  if (p->phase > SKIN_FINISHED || p->mesh > m->meshes || (!in->vertices&&!m->rigid))
     return -1;
+  if (m->rigid) {
+    /* The retained globals are the whole pose. No CPU palette or output
+     * stream has to be reconstructed after restoring the source arrays. */
+    p->phase=SKIN_FINISHED;
+    p->work=1;
+    if(in->evaluation==DND_POSE_SKIN_RETIRED)in->evaluation=DND_POSE_READY;
+    return 1;
+  }
   if (p->phase != SKIN_FINISHED && in->evaluation == DND_POSE_READY)
     in->evaluation = DND_POSE_SKIN_RETIRED;
   while (p->work < maximum_work) {
@@ -426,6 +434,11 @@ int dnd_model_evaluate(DndInstance *in) {
   memset(in->done, 0, m->nodes);
   for (unsigned i = 0; i < m->nodes; i++)
     global(in, i);
+  if(m->rigid) {
+    for(unsigned i=0;i<m->nodes*16;i++)if(!isfinite(in->global[i]))return -1;
+    in->evaluation=DND_POSE_READY;
+    return 0;
+  }
   for (unsigned i = 0; i < m->meshes; i++) {
     DndMesh *mesh = &m->mesh[i];
     if (mesh->skin < 0)
@@ -490,8 +503,8 @@ int dnd_model_instance(int token, int budget) {
       dnd_model_alloc(m->nodes * sizeof(DndPose), &in->bytes, in->budget);
   in->global = dnd_model_alloc(m->nodes * 64, &in->bytes, in->budget);
   in->done = dnd_model_alloc(m->nodes, &in->bytes, in->budget);
-  in->vertices =
-      dnd_model_alloc(m->meshes * sizeof(float *), &in->bytes, in->budget);
+  if(!m->rigid)
+    in->vertices=dnd_model_alloc(m->meshes * sizeof(float *), &in->bytes, in->budget);
   bool blended = m->authored!=NULL;
   for (unsigned i = 0; i < m->materials; i++) blended |= (m->material[i].mode & 4) != 0;
   if (blended) {
@@ -500,7 +513,7 @@ int dnd_model_instance(int token, int budget) {
   }
   m->refs++;
   dnd_instances[slot] = in;
-  if (!in->pose || !in->other || !in->global || !in->done || !in->vertices ||
+  if (!in->pose || !in->other || !in->global || !in->done || (!m->rigid&&!in->vertices) ||
       (blended && (!in->draw_order || !in->draw_depth)) ||
       dnd_model_evaluate(in) < 0) {
     dnd_model_instance_dispose(in->token);
@@ -633,7 +646,20 @@ int dnd_model_vertex(int token, int mesh, int vertex, float out[6]) {
       (unsigned)vertex >= in->model->mesh[mesh].vertices)
     return -1;
   DndMesh *m = &in->model->mesh[mesh];
-  if (m->skin >= 0) {
+  if(in->model->rigid) {
+    /* Diagnostic reference only. The draw path never expands these vertices. */
+    if(in->evaluation!=DND_POSE_READY)return -1;
+    const unsigned char *src=dnd_mesh_vertex(m,(unsigned)vertex);
+    float v[6],matrix[16],inverse[16];
+    dnd_mesh_pose(m,src,v);
+    dnd_rigid_matrix(matrix,in,m,(unsigned)dnd_rigid_selector(m,src));
+    if(!dnd_model_inverse(inverse,matrix))return -1;
+    for(int r=0;r<3;r++) {
+      out[r]=matrix[r]*v[0]+matrix[4+r]*v[1]+matrix[8+r]*v[2]+matrix[12+r];
+      out[3+r]=inverse[r*4]*v[3]+inverse[r*4+1]*v[4]+inverse[r*4+2]*v[5];
+    }
+    if(!normalize(out+3,3)){out[3]=0;out[4]=1;out[5]=0;}
+  } else if (m->skin >= 0) {
     if (!in->vertices[mesh])
       return -1;
     memcpy(out, in->vertices[mesh] + (unsigned)vertex * 6, 24);

@@ -73,6 +73,8 @@ int dnd_model_draw(int token, DndArray *transform);
 int dnd_model_draw_effect(int token,DndArray *transform,int effect);
 /* All opaque, then global depth-sorted translucent submeshes. Max 128 objects / 4096 meshes. */
 int dnd_model_draw_models(DndArray *tokens,DndArray *matrices,int count);
+int dnd_model_prepare_rigid_skin(int token,int command_budget);
+int dnd_model_draw_rigid_models(DndArray *tokens,DndArray *world_references,int count);
 /* Diagnostic A/B control, outside frames; -1 queries. Enabled by default. */
 int dnd_model_state_cache(int enabled);
 /* Optional opt-in per-material JSystem animated rendering. */

@@ -50,6 +50,15 @@ typedef struct {
   unsigned package_offset, compact_offset;
   void *data;
 } DndTexture;
+/* Shared display lists encode attribute indices only. They never hold addresses
+ * into a model package, so restoring that package needs no list relocation. */
+typedef struct {
+  unsigned offset, single_bytes, group_bytes;
+} DndRigidList;
+typedef struct {
+  unsigned joints, copies, bytes;
+  DndRigidList lists[];
+} DndRigidSkin;
 struct DndModelResidency;
 typedef struct {
   int token, file, refs;
@@ -63,6 +72,7 @@ typedef struct {
   DndTexture *texture;
   DndSkin *skin;
   DndClip *clip;
+  DndRigidSkin *rigid;
   DndAuthoredMaterial *authored;
   unsigned authored_count;
   struct DndModelResidency *residency;
@@ -135,6 +145,19 @@ static inline float dnd_mesh_weight(const DndMesh *m,const unsigned char *p,int 
   return m->stride==32 ? p[28+j]/255.f : dnd_model_f32(p+64+4*j);
 }
 
+/* DNDM parsing already verifies indices. Require one exact unit weight
+ * independently of slot order, including for the floating-point layout. */
+static inline int dnd_rigid_selector(const DndMesh *m,const unsigned char *p) {
+  int joint=-1;
+  for (int k=0;k<4;k++) {
+    float w=dnd_mesh_weight(m,p,k);
+    if(w==0)continue;
+    if(w!=1||joint>=0)return -1;
+    joint=(int)dnd_mesh_joint(m,p,k);
+  }
+  return joint;
+}
+void dnd_rigid_matrix(float out[16],const DndInstance *in,const DndMesh *mesh,unsigned joint);
 unsigned dnd_model_hash(const void *p, unsigned length);
 void *dnd_model_alloc(unsigned size, unsigned *used, unsigned budget);
 void dnd_model_free(void *p, unsigned *used);
