@@ -5,7 +5,7 @@ using System.Reflection.PortableExecutable;
 
 namespace DolphinDotNet.Compiler;
 
-internal sealed record AotCompilation(CompilationModel Model,DependencyGraph Graph,List<ValueIrMethod> ValueMethods,MethodKey Entry);
+internal sealed record AotCompilation(CompilationModel Model,DependencyGraph Graph,List<ValueIrMethod> ValueMethods,MethodKey Entry, RelModulePlan Modules);
 
 internal static class AotCompiler
 {
@@ -33,7 +33,10 @@ internal static class AotCompiler
             if(!model.Methods.TryGetValue(entryKey,out var entryMethod))throw new InvalidDataException("Entry point missing from model.");
 
             var graph=new DependencyGraph();var valueOutput=new List<ValueIrMethod>();var queue=new Queue<MethodModel>();var queued=new HashSet<MethodKey>();
+            var modules = RelModulePlan.Discover(model);
             queue.Enqueue(entryMethod);queued.Add(entryMethod.Key);
+            foreach (var export in modules.Roots)
+                if (queued.Add(export)) queue.Enqueue(model.Methods[export]);
             while(queue.Count>0)
             {
                 var method=queue.Dequeue();
@@ -59,7 +62,8 @@ internal static class AotCompiler
                 foreach(var key in graph.Methods)
                     if(queued.Add(key)&&model.Methods.TryGetValue(key,out var reachable)&&model.Assemblies.TryGetValue(reachable.AssemblyName,out var reachableAssembly)&&reachableAssembly.Metadata.GetMethodDefinition(reachable.Handle).RelativeVirtualAddress!=0)queue.Enqueue(reachable);
             }
-            return new AotCompilation(model,graph,valueOutput,entryKey);
+            modules.Partition(valueOutput, entryKey, model);
+            return new AotCompilation(model,graph,valueOutput,entryKey,modules);
         }
         catch { model.Dispose(); throw; }
     }

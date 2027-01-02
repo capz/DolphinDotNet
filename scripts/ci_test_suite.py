@@ -40,9 +40,10 @@ def main(area):
         build("tools/DolphinDotNet.Compiler/DolphinDotNet.Compiler.csproj")
         build("tests/RefLoadSmoke/RefLoadSmoke.csproj")
         build("tests/LeafSafepointSmoke/LeafSafepointSmoke.csproj")
-        # Includes ReferenceLivenessSmoke, VirtualReachabilitySmoke and
-        # FrameworkDisposeSmoke under native GC stress.
+        # Includes the RelModuleSmoke partition check, plus ReferenceLivenessSmoke,
+        # VirtualReachabilitySmoke and FrameworkDisposeSmoke under native GC stress.
         test("tools/DolphinDotNet.Compiler.Tests")
+        run("python3","tests/rel_module_generator.py")
         run("python3","tests/virtual_reachability.py") # SparseVirtualSmoke, sync and async AOT
         run("python3","tests/native_features.py")
         # TextAllocationSmoke exercises AOT; TextAllocationTests checks CLR allocation bounds.

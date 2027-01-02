@@ -1,39 +1,54 @@
 # GameCube REL implementation handoff
 
-**Status** · Proposed work for DolphinDotNet. No loader ships with this plan.
-Read the [selected C# API and size definitions](gamecube-rel-modules.md) first.
+The [typed API](gamecube-rel-modules.md), GameCube AOT partition, v3 packer
+and native loader are implemented. The SDK ships the generator, analyzer,
+build rules and runtime sources. The AnimalTown rollout and physical hardware
+validation are separate work.
 
-**Goal** · Load the same GameCube REL at two different MEM1 addresses,
-invoke it through a typed C# owner, unload it and reuse the memory. Demonstrate
-this first with a tiny sample, then with AnimalTown's title menu.
+## Reproduce the smoke test
 
-**Start here** · Build a host fixture that describes one module with executable
-code, initialized data and BSS. Prove the loader can validate it and compute
-`Info` without executing PowerPC code. Use the [worked example](gamecube-rel-modules.md#worked-example)
-as a test oracle. Do this before moving any AnimalTown code.
+Run these commands from the repository root with .NET 8, Python 3 and the
+[GameCube native toolchain](standalone-native-builds.md) available.
 
-## Delivery sequence
+```sh
+make -C tests rel-check
+python3 tests/rel_module_generator.py
+dotnet build tests/RelModuleSmoke -c Release -p:DndBuildNative=true
+python3 tests/RelModuleSmoke/disc.py tests/RelModuleSmoke/obj/Release/net8.0/native out-rel.iso
+```
 
-Each row is a separately reviewable change. Keep incomplete capabilities out
-of published SDK examples until the end-to-end sample passes.
+Open `out-rel.iso` in Dolphin. The [smoke program](../tests/RelModuleSmoke/Program.cs)
+mounts the disc, calls two owners, throws through a gate, checks duplicate
+and stale handles, and reloads the same module 100 times. Look for
+`100 RELOADS / STALE OWNER OK`, `RESULT SURVIVED GC / UNLOAD` and
+`MANAGED MAIN: OK`. Compare the displayed counts with
+`tests/RelModuleSmoke/bin/Release/net8.0/RelModuleSmoke.dnd-report.txt`.
+The [disc builder](../tests/RelModuleSmoke/disc.py) is a minimal fixture
+for these two files. It uses the SDK's own apploader.
 
-| Step | Work | Evidence required to move on |
-| --- | --- | --- |
-| 1. File reader and sizes | Write a bounded, portable C reader, test data builder and allocation calculator. | Valid and malformed fixtures, exact `Info` values and no out-of-bounds reads under host sanitizers. |
-| 2. Native linker | Implement relocations, BSS, cache synchronization and a private owner registry. Use a hand-authored homebrew PowerPC fixture. | At two addresses the same file calls a host function, reads its own data, writes BSS and returns the expected value. Reload resets BSS. |
-| 3. C# surface | Package attributes, generator, diagnostics and the resident owner. This can start alongside step 1. | IDE completion and ordinary C# builds expose exactly the selected methods and `Info`. Invalid declarations fail at their source location. |
-| 4. Compiler and packer | Split the closed program, retain host imports, convert relocations and bind each REL to the final executable. | One game builds with and without modules. Independent inspection agrees with the writer. Link maps prove the chosen bodies left the DOL. |
-| 5. Runtime and distribution | Connect the managed gates, content mount and cleanup paths. Deliver the SDK files, reports, sample and tests. | A clean NuGet consumer boots on Dolphin, exercises failures and passes the repeated load test. Record physical GameCube results separately. |
-| 6. AnimalTown pilot | Move the title menu under a build option and measure both deployment profiles. | Show usable memory recovered, load latency, successful returns to title and no save, restore or updater regressions. |
+For an isolated package check use
+`python3 tests/rel_module_generator.py --feed out/packages` after
+`python3 eng/pack.py --include-tools --version <version>`.
+The [compiler suite](../tools/DolphinDotNet.Compiler.Tests/Program.cs)
+also checks that a regular game omits the loader, that the two RELs own
+different methods and that shared code stays in the DOL.
+
+### Where to look
+
+| Component | Responsibility |
+| --- | --- |
+| [Managed runtime](../src/DolphinDotNet.Core/Dolphin/Modules/) and [generator](../tools/DolphinDotNet.ModuleGenerator/) | Attribute validation, typed owners, content binding, errors and snapshots |
+| [RelModulePlan](../tools/DolphinDotNet.Compiler/RelModulePlan.cs) and [ValueCBackend](../tools/DolphinDotNet.Compiler/ValueCBackend.cs) | Method ownership, shared declarations and checked calls |
+| [GameCubeBundle](../tools/DolphinDotNet.Compiler/GameCubeBundle.cs) and [packer](../scripts/dnd_rel.py) | Object compilation, import retention, final link, catalog verification and size report |
+| [Reader and linker](../source/rel.c), [GameCube adapter](../source/rel_gamecube.c) and [native interface](../include/dnd_rel.h) | Bounded validation, relocation, MEM1 allocation, cache synchronization and owner lifetime |
+| [Driver](../tools/DolphinDotNet.Build/Program.cs) and [SDK targets](../sdk/DolphinDotNet.Sdk/Sdk/Sdk.targets) | Build, publish and clean files owned by each game |
 
 ## Compatibility and provenance
 
-Write original reader, writer and loader code from public format information,
-the PowerPC ABI and independent tests. Use homebrew inputs that can be shared.
-Keep a provenance note for each reference, tool version and fixture, including
-its license and how to reproduce it. Exclude Nintendo SDK code, headers,
-libraries, leaked documentation and extracted game binaries. Verify behavior
-with independent tools. Do not copy their implementation into the SDK.
+The implementation uses public descriptions of the file format, the PowerPC
+ABI and original homebrew fixtures. It requires no Nintendo SDK files or
+extracted game data. Inspect the emitted file independently with
+`dtk rel info -r path/to/modules/title.rel`. The inspector is optional.
 
 The first profile emits **big-endian GameCube REL v3**. Each module imports
 only itself and the matching DOL. Different modules communicate through the
@@ -104,135 +119,89 @@ kind. Keep a test where truncating the displacement would jump to the wrong code
 
 ## Managed boundary
 
-### Generate the API before C# compilation
+The Roslyn generator runs at managed compilation time, including in an IDE
+and with native builds disabled. The analyzer rejects direct calls and
+method references to an export. The AOT compiler checks ownership again
+across the closed program, including calls from other assemblies.
 
-- Add the attributes, content binding, `ModuleInfo` and internal runtime
-  bridge under `src/DolphinDotNet.Core/Dolphin/Modules/`. Follow the token and
-  disposal conventions of [PreparedDol](../src/DolphinDotNet.Core/Dolphin/IO/DolLauncher.cs).
-  A module links into the live game. Never use the DOL shutdown trampoline.
-- Deliver a Roslyn incremental generator and analyzer via the SDK for both
-  project and packaged use. Register the analyzer before `CoreCompile` in
-  [Sdk.targets](../sdk/DolphinDotNet.Sdk/Sdk/Sdk.targets), including IDE
-  builds and `DndBuildNative=false`. Generate source once per compilation.
-  Do not depend on the post-build `BuildDol` target for managed declarations.
-- Reserve a normalized lowercase ASCII stem using letters, digits, hyphens
-  and underscores. Reject traversal, separators, empty names, duplicate stems,
-  generated type collisions, overloads and export names that collide with the
-  owner name, `Load`, `Info` or `Dispose`. Allow public or internal declarations
-  whose signatures are accessible from the generated owner. Keep its APIs
-  within those accessibility limits. Reject direct calls to export implementations
-  even from the declaring class. Extract a private helper for shared logic.
-  Example diagnostic — `Title.Run belongs to title.rel. Load TitleModule and call title.Run(request).`
-- Initially allow `void` returns, `bool`, `int`, `uint`, 32-bit enums and
-  references to resident strings and sealed data classes at the call boundary.
-  Resident fields keep their supported managed layout, including 64-bit values,
-  arrays and nullable fields. Walk their types with cycle detection and reject
-  any reachable module behavior or callback that could outlive the owner.
-  Reject generics on exports, by-reference values, pointers, delegates, tasks,
-  iterators and escaping module-owned values. Use ordinary managed references
-  inside this one runtime. Do not serialize configuration objects on each call.
-  Keep a primitive-only sample until reference tracing is verified.
+- Declare a public or internal top-level static class with a unique lowercase
+  ASCII stem containing letters, digits, hyphens or underscores. Use unique
+  method names. Reserve `Load`, `Info`, `Dispose` and the generated type name.
+- Export synchronous non-generic public or internal static methods. Pass
+  `bool`, `int`, `uint`, 32-bit enums, strings or references to sealed data
+  classes. Returns also support `void`. Parameters are required and passed by
+  value. Pointers, callbacks, tasks, iterators and by-reference parameters
+  cannot cross the gate.
+- The generator walks data fields with cycle detection. It permits ordinary
+  scalar fields including 64-bit identifiers, one-dimensional arrays, nested
+  data objects, supported structs and nullable values. The object stays on
+  the resident managed heap. Only its reference crosses the ABI.
 
 ### Preserve one runtime
 
-At [AotCompiler](../tools/DolphinDotNet.Compiler/AotCompiler.cs), discover module
-entry points from compiled metadata even when no ordinary call reaches them.
-Associate each generated owner method with a full assembly, type, method and
-signature identity. Lower its invocation to a checked resident call gate. A
-gate validates ownership and dispatches to a linked export. Only the loader
-knows the address. Reject direct calls or method references that bypass a gate,
-including from another managed assembly.
+[AotCompiler](../tools/DolphinDotNet.Compiler/AotCompiler.cs) roots all
+declared exports, even if a game never calls their owners. After ordinary
+reachability analysis, the partitioner walks the compiled calls and
+constructors from each export. A call through a generated gate stops the
+walk. Only methods exclusive to one module in an assembly declaring modules
+are eligible. Virtual methods, delegate targets, generic specializations,
+type initializers, state machine entry points and host dependencies stay
+resident. Residency propagates to callees. See `DEPENDENCIES.txt` for the
+result, including retention reasons.
 
-Extend [DependencyGraph](../tools/DolphinDotNet.Compiler/DependencyGraph.cs)
-with edges and reasons. Trace from Main and from each module independently,
-stopping at gates. Include virtual and interface dispatch, generic sharing,
-type initializers, exception handlers, delegate targets and runtime callbacks.
-Assign an eligible body to a REL only if exactly one module reaches it and
-the host cannot reach it outside a gate. Keep shared or uncertain bodies
-resident and report why. Reject any unresolved unsafe boundary.
-
-[ValueCBackend](../tools/DolphinDotNet.Compiler/ValueCBackend.cs) currently
-emits a single program. Split method emission from resident metadata emission.
-Keep one heap pointer, literal pool, GC root set, static storage, initializer
-guards, exception machinery, type descriptors and dispatch tables in the DOL.
-Give RELs a generated, narrow import header. Keep address-taken methods and
-their transitive dependencies resident initially. A resident table must never
-contain a released function pointer. Report the cost if this pins a menu draw
-method. A later optimization can route proven synchronous callbacks through
-checked gates.
-
-Protect arguments, results and exceptions using the existing shadow stack
-and [runtime frames](../include/dnd_managed.h). Restore the active-call count
-and roots on both normal return and the runtime's nonlocal exception path.
-Exercise a collection inside an export and immediately after release. Forbid
-work that can resume in a module after its owner exits, including escaping
-continuations, event handlers, native callbacks and background jobs. Allow
-resident services only when their lifetime is independent of the REL.
+The DOL owns all metadata, string literals, static fields, initialization
+guards, GC state, dispatch tables and exception handling. The normal shadow
+stack protects live arguments, results and exceptions. Each generated
+owner method enters the native registry, calls the checked address for its
+module and ordinal, then leaves from a managed `finally`. Avoid retaining
+screen resources through statics and callbacks. Resident callbacks remain
+callable after unload and can keep data alive.
 
 ## Build and packaging
 
-1. Run [GameCubeFeatures](../tools/DolphinDotNet.Compiler/GameCubeFeatures.cs)
-   on the union of reachable operations before partitioning. Select loader
-   and storage support only for module games. A feature used exclusively in
-   a REL must survive pruning. Preserve ordinary builds without loader cost.
-2. In [GameCubeBundle](../tools/DolphinDotNet.Compiler/GameCubeBundle.cs),
-   emit the resident program, a distinct source and object list per module and
-   the import declarations. Keep module sources out of the resident wildcard.
-   Compile REL objects for the same 32-bit big-endian PowerPC ABI with explicit
-   relocations, no cross-boundary LTO and no module small-data assumptions.
-   Inspect actual object files for compiler helpers, jump tables, SDA and GOT
-   references. Resolve or reject every unsupported form before packaging.
-3. Link the host with all required imports retained and a fixed-size, initialized
-   catalog section. Preserve symbols needed only by modules through Release LTO.
-   Resolve module-to-host references against this final ELF. Convert partially
-   linked PowerPC objects into RELs. Use deterministic nonzero module IDs and
-   stable export ordering by full signature within the build.
-4. Record each name, ID, ABI revision, profile, length, digest, allowed imports
-   and export section offsets in the reserved host catalog. Reuse the existing
-   [SHA-256 implementation](../include/dnd_verified_copy.h) for integrity.
-   Fill the reserved bytes in place before DOL conversion.
-   Verify the ELF addresses have not moved and the DOL contains the final catalog.
-   This avoids a circular link. The catalog pairs a game with its payload.
-   It does not sandbox foreign code.
-5. Produce `modules/<stem>.rel` beside the DOL under the content root. Include
-   compiler inputs and profile in incremental build keys. Remove stale outputs
-   through the generated file list. Update [the build driver](../tools/DolphinDotNet.Build/Program.cs),
-   native and Docker backends, SDK packaging, clean targets and publish paths.
-   Keep the same outputs for direct `--bundle` plus Make and normal SDK builds.
-6. Extend `DEPENDENCIES.txt` with ownership and retention reasons. Extend
-   `Game.dnd-report.txt` with per-REL section totals, BSS, file bytes, estimated
-   aligned allocations, resident overhead and any shared symbols. Preserve
-   host-only symbol maps by module and section. Use actual load bases when
-   resolving debug addresses. Retire those mappings on unload.
+1. Select features across the whole program including operations used only by
+   a module. Emit `source/generated_program.c`, shared `rel/program.h`,
+   `rel/modules.json` and one translation unit per stem. Assign IDs in ordinal
+   stem order starting at 1. Order exports by method name. These numbers
+   belong to one build.
+2. Compile each module for big-endian 32-bit PowerPC with explicit
+   relocations, no LTO and no small-data assumptions. A module remains
+   separate from the resident link. The packer rejects unsupported objects
+   or relocation types.
+3. Read the objects before linking the DOL. Retain all host imports through
+   the final LTO link and reserve initialized catalog space. Resolve imported
+   addresses against the final ELF, then fill the reserved bytes in place.
+   Each catalog entry contains the name, ID, length, SHA-256 digest, allowed
+   imports and export section offsets. Verify those bytes after DOL conversion.
+   This pairs the file with the host and provides no isolation for foreign code.
+4. Copy `modules/<stem>.rel` beside the DOL. The build, clean and publish
+   steps use generated file lists. Keep the lists with the build outputs.
+   Deploy just the DOL, matching module directory and game content.
+5. The native `Game.dnd-report.txt` records section totals, alignments,
+   file and allocation sizes, and the resident catalog size. Section-relative
+   symbol maps are under `build/dnd-rel-<stem>.map.json`. The debugger's
+   static DOL address map excludes relocated code. Resolving live REL
+   breakpoints remains future work.
 
 ## Runtime transaction
 
-| State | Action and failure rule |
+| State | Behavior |
 | --- | --- |
-| Loading | Reserve a registry slot with a fresh generation. Validate the mount, expected length and fixed header first. Read directly into native memory with bounded scratch. Verify exact bytes against the resident catalog before executable use. |
-| Linking | Validate all tables, allocate and clear BSS, apply relocations, flush written data, invalidate the instruction cache for executable ranges and complete the required PowerPC synchronization. |
-| Initializing | Prepare the resident owner and snapshot before entering the generated prolog. Run it once behind closed gates. Publish the owner only on success. A failure at any stage releases partial allocations, streams and slots in reverse order. |
-| Ready | Check application executor, module ID, generation and state on every call. Count active calls. Reject duplicate loads and reentrant disposal. |
-| Unloading | When idle, close gates, run the generated no-throw epilog once, remove export targets and debug mappings, invalidate the generation and free both allocations. Invalidate stale tokens even if an address is reused. |
+| Loading | Check the selected mount, reserve a slot and issue a new token. Validate the length and fixed header first. Read into a native allocation and check the digest before executable use. |
+| Linking | Validate all tables, allocate and clear BSS, check every patch before writing, relocate, flush the data cache and invalidate the instruction cache. |
+| Initializing | Run the generated `int _prolog(void)` once. Success is 1. Create the managed snapshot before returning the owner. Roll back allocations, streams and slots on failure. |
+| Ready | Validate the application executor, token, state and export. Up to 16 different modules may be live. Separate modules can nest. Reject duplicate loading, same-module reentry and disposal during calls. |
+| Unloading | Close the gate and call `void _epilog(void)` once. Free both allocations and invalidate the token. If the epilog unexpectedly exits nonlocally, leave the slot closed and the memory quarantined. |
 
-Keep prolog and epilog separate from relocation and unlinking. For this profile
-generate a small synchronous initialization routine with a success result,
-a no-throw cleanup routine and a resident failure path for unresolved calls.
-Never publish unresolved imports. Define and test the precise generated C
-signatures before freezing the module ABI. Managed screen disposal remains
-the game's responsibility. No background drain or finalizer may silently
-release executing code.
-
-Log the module, load stage and actionable cause on failure. Preserve the
-original exception on unwind. If cleanup cannot establish that execution has
-stopped, close the gates and quarantine the allocation for diagnosis. Freeing
-live instructions is unsafe.
+The hooks are generated no-op routines in this profile. Managed initialization
+and resource cleanup remain the responsibility of the screen and its caller.
+The registry never recycles a token, even when the allocator reuses an address.
 
 ## AnimalTown pilot
 
-Baseline this work against [DolphinDotNet 1d1ff97](https://github.com/capz/DolphinDotNet/commit/1d1ff97673ed4338f51817b82cd9bf57e4b22fb5)
+The SDK implementation starts from [DolphinDotNet a1bb4a8](https://github.com/capz/DolphinDotNet/commit/a1bb4a879a812a249e009daab0083f1ded2dcf0f)
 and [AnimalTown 9f8b60d](https://github.com/capz/AnimalTown/commit/9f8b60d0ef90b533ec57fea5486666f1c45577f1).
-Recheck both branches when implementation starts. Use the same game commit,
+The Hypercube dependency pins GameCube 0.3.0. Update that dependency before shipping. Use the same game commit,
 SDK, profile, cooked data and optimization flags for each pair of measurements.
 
 1. **Start with the menu.** Extract the current private `RunMenu` in
@@ -297,20 +266,15 @@ transition-time budget before the pilot. If the title already exhausts MEM1
 during loading or the net gain disappears, keep it resident and use the
 ownership report to choose the next candidate.
 
-## Acceptance checklist
+## Validation still needed before the game rollout
 
-- [ ] **Reader and packer.** Hand-built and independently inspected RELs agree on sizes, executable flags, BSS and imports. Cover zero BSS, different alignments, long deltas, all supported relocations, signed limits and invalid halfword or branch sites. Reject truncated files, overlapping tables, missing terminators, arithmetic overflow and unexpected imports without executable side effects.
-- [ ] **Per-module accounting.** Load two modules with different section layouts. Compare every `Info` field with the build report, independent file inspection and recorded native allocation requests. Dispose one, reuse its memory, then read both snapshots. Neither snapshot may change or require a native lookup.
-- [ ] **Compiler.** Test typed method completion, direct-call rejection, duplicate names, shared helpers, generic specialization, virtual dispatch, escaping callbacks, module-only native dependencies and Release LTO. Verify an unmodified game builds with no module catalog, files or loader functions. Show the generated source and link map for a tiny game.
-- [ ] **Lifetime.** Force a failed read, wrong profile, wrong digest, allocation failure, failed initialization and thrown export. Test duplicate loads, two distinct live modules, calls after disposal, reentrant disposal, double disposal, mount replacement and a retained `Info` snapshot. Normal failures restore the original counters. A stale owner never reaches a new instance.
-- [ ] **Console.** At two controlled load addresses check self references, DOL calls, zeroed BSS, callback safety and cache coherence. Replace the code at one address with a fixture returning a different value. Run at least 100 load/call/unload cycles with GC stress and no upward drift after warm-up. Record Dolphin and physical hardware results independently.
-- [ ] **Packaging.** Build a clean external NuGet consumer, exercise direct bundle and SDK builds, validate ELF/DOL agreement, remove a module and rebuild without stale payloads. Archive inspection output, logs, peak memory and transition times. Check real hardware before claiming hardware compatibility.
-- [ ] **Game.** Test existing and new towns, card errors, save and quit, repeated title visits, options, linking, restore, updater success and retry, missing and swapped files. Capture in-game evidence on both disc and standalone profiles. Verify that title resources have retired before the updater or town allocates.
-
-Add tests beside [compiler integration tests](../tools/DolphinDotNet.Compiler.Tests/Program.cs),
-[portable native tests](../tests/Makefile) and the [SDK consumer](../tests/sdk_consumer.py).
-Extend [DOL validation](../scripts/dol_sections.py) and [ELF checks](../scripts/verify_dol_elf.py)
-only where the new catalog affects them. Keep host checks, target builds,
-emulator runs and physical hardware evidence distinct in every handoff. The
-current [CI workflow](../.github/workflows/build.yml) pauses several jobs.
-A green Windows launch check alone cannot establish PowerPC behavior.
+- On physical GameCube hardware, exercise repeated address reuse with
+  distinct code, cache synchronization, low-memory failures, disc and SD
+  reads. Record timings and native free memory before and after each load.
+- Compare both AnimalTown profiles to the same game with resident code.
+  Include existing and new towns, card errors, save and quit, repeated
+  title visits, options, linking, restore, updater success and retry, and
+  missing or swapped files.
+- Verify that resources and outstanding callbacks have retired before
+  allocating for the next screen. Measure the game's peak allocation and
+  largest free block independently of the SDK's per-module accounting.

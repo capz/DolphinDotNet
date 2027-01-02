@@ -110,6 +110,8 @@ var output = positionalArgs.Length == 2 ? positionalArgs[1] : "generated_program
 try
 {
     var compiled = AotCompiler.Compile(input);
+    if (compiled.Modules.Enabled)
+        throw new NotSupportedException("Relocatable modules require --bundle rather than single-file C output.");
     Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(output))!);
     File.WriteAllText(output, ValueCBackend.EmitProgram(compiled.ValueMethods, compiled.Entry, compiled.Model, compiled.Graph));
     Console.WriteLine($"AOT compiled {input} -> {output} ({compiled.ValueMethods.Count} reachable methods, {compiled.Graph.Types.Count} types)");

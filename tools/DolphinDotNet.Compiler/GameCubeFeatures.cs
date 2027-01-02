@@ -38,6 +38,7 @@ internal sealed class GameCubeFeatures
         ["card-manager"] = new(["card_manager"]),
         ["dol"] = new(["dol", "dol_gamecube"]),
         ["dol-files"] = new([], "dol", "storage"),
+        ["rel"] = new(["rel", "rel_gamecube"], "storage"),
         ["launch"] = new(["launch"]),
         ["network"] = new(["network", "network_gamecube", "network_gamecube_backend", "network_link_gamecube"]),
         ["tls"] = new(["tls"], "network", "timing"),
@@ -80,6 +81,7 @@ internal sealed class GameCubeFeatures
     {
         var plan = new GameCubeFeatures();
         plan.Require("core", "GameCube entry point and error screen");
+        if (compilation.Modules.Enabled) plan.Require("rel", "GameCube module exports");
         if (telemetry) plan.Require("diagnostics", "runtime telemetry");
         foreach (var method in compilation.ValueMethods)
         {

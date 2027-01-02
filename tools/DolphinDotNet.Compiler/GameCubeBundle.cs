@@ -69,6 +69,12 @@ internal static class GameCubeBundle
             throw new NotSupportedException("Native C# source mapping requires the GameCube target.");
         if (sampleControls && platform != "gamecube")
             throw new NotSupportedException("Sample controls currently require the GameCube target.");
+        var modules = compilation.Modules;
+        if (modules.Enabled && platform != "gamecube")
+            throw new NotSupportedException("Relocatable modules require a GameCube bundle.");
+        if (!modules.Enabled && compilation.ValueMethods.SelectMany(m => m.Blocks).SelectMany(b => b.Instructions)
+            .OfType<ValueIrNativeStorage>().Any(n => n.Operation.StartsWith("Module", StringComparison.Ordinal)))
+            throw new InvalidDataException("A module loader requires at least one [RelocatableModule] in this game.");
         var root = FindRoot();
         var reachable = compilation.ValueMethods.Select(x => x.Key.TypeName)
             .Distinct(StringComparer.Ordinal).ToArray();
@@ -184,6 +190,8 @@ internal static class GameCubeBundle
             // VIDEO corrections, including apps using raw VIDEO bindings.
             Directory.CreateDirectory(Path.Combine(directory, "vendor", "libogc2"));
             var scripts = new List<string> { "build_exi_overlay.sh", "verify_exi_source.py", "verify_video_source.py" };
+            if (modules.Enabled || File.Exists(Path.Combine(directory, ".dnd-rel-files")))
+                scripts.Add("dnd_rel.py");
             if (storage) scripts.AddRange(["build_fat_overlay.py", "prepare_fat_overlay.py"]);
             if (network) scripts.AddRange(["build_bba_overlay.py", "patch_bba_driver.py", "native_bba_rx.inc"]);
             if (full || aramMusic) scripts.Add("build_aesnd_overlay.py");
@@ -201,7 +209,10 @@ internal static class GameCubeBundle
         var sourceMap = debugSymbols ? PortablePdbSourceMap.Load(compilation) : null;
         File.WriteAllText(Path.Combine(directory, "source", "generated_program.c"),
             ValueCBackend.EmitProgram(compilation.ValueMethods, entry.Key, compilation.Model,
-                compilation.Graph, sourceMap?.Methods, telemetry));
+                compilation.Graph, sourceMap?.Methods, telemetry, modules.Enabled ? modules : null,
+                directory));
+        if (!modules.Enabled && Directory.Exists(Path.Combine(directory, "rel")))
+            File.Delete(Path.Combine(directory, "rel", "modules.json"));
         if (debugSymbols)
         {
             File.Copy(Path.Combine(root, "scripts", "dnd_debug_addresses.py"),
@@ -305,7 +316,7 @@ internal static class GameCubeBundle
             (gdbTcp != null || gdbUsb != null ? "-ldb " : "") +
             (storage ? "-lfat -ldvm -liso9660 " : "") + (network ? "-lbba " : "") +
             (Include("audio") ? "-laesnd " : "") + "-logc -lm";
-        var makefile = Makefile(platform, plan, sources, libs, usesNetworking: autoNetwork, tls: tls,
+        var makefile = Makefile(platform, plan, sources, libs, modules.Enabled, usesNetworking: autoNetwork, tls: tls,
             usesEntropy: entropy, gdbTcp: gdbTcp != null, gdbUsb: gdbUsb != null,
             debugSymbols: debugSymbols, sampleControls: sampleControls, firmwareHeap: firmwareHeap,
             systemAudio: plan?.Has("platform-audio") == true || (full && reachable.Contains("Dolphin.System.SystemAudioSession")),
@@ -322,6 +333,7 @@ internal static class GameCubeBundle
             report.AppendLine("Normal automatic BBA initialization is disabled; the GDB stub owns a separate polling network stack. Concurrent application networking is not validated.");
         report.AppendLine("Allowed managed API platforms: " + string.Join(", ", supportedApiPlatforms));
         report.AppendLine("Managed methods: " + compilation.ValueMethods.Count);
+        modules.Report(report);
         if (plan != null)
         {
             report.AppendLine(plan.Full ? "Full native runtime (compatibility mode)" : "Native modules selected from reachable operations");
@@ -356,7 +368,7 @@ internal static class GameCubeBundle
         throw new DirectoryNotFoundException("The DolphinDotNet repository's native sources are required to emit a self-contained build directory.");
     }
 
-    private static string Makefile(string platform, GameCubeFeatures? plan, string[] sources, string libs,
+    private static string Makefile(string platform, GameCubeFeatures? plan, string[] sources, string libs, bool rel,
         bool usesNetworking, bool tls, bool usesEntropy, bool gdbTcp, bool gdbUsb,
         bool debugSymbols, bool sampleControls, bool firmwareHeap, bool systemAudio, bool launchContext, bool aramMusic)
     {
@@ -403,8 +415,9 @@ internal static class GameCubeBundle
         if (plan is { Full: false })
         {
             builder.AppendLine("CFLAGS += -DDND_SELECTIVE_RUNTIME " + string.Join(" ",
-                plan.Names.Select(n => "-DDND_FEATURE_" + n.Replace('-', '_').ToUpperInvariant())));
+                plan.Names.Where(n => n != "rel").Select(n => "-DDND_FEATURE_" + n.Replace('-', '_').ToUpperInvariant())));
         }
+        if (rel) builder.AppendLine("CFLAGS += -DDND_FEATURE_REL");
         if (!isWiiU)
         {
             builder.AppendLine("DND_HEAP_STORAGE ?= bss");
@@ -499,17 +512,48 @@ internal static class GameCubeBundle
         builder.AppendLine("all:" + (tls ? " dnd-tls" : "") + (bbaOverlay ? " dnd-bba" : "") +
             (usesEntropy ? " dnd-entropy" : "") + overlays + " $(BUILD)");
         builder.AppendLine("\t@$(MAKE) --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile");
+        if (platform == "gamecube" && !rel)
+            builder.AppendLine("\t@if test -f .dnd-rel-files; then python3 scripts/dnd_rel.py clean .; fi");
         if (platform == "gamecube")
             builder.AppendLine("\t@$(MAKE) --no-print-directory -f boot/gamecube/Makefile OUTPUT=\"$(CURDIR)/apploader\"");
         builder.AppendLine("$(BUILD):");
         builder.AppendLine("\t@mkdir -p $@");
         builder.AppendLine("clean:");
+        if (platform == "gamecube")
+            builder.AppendLine("\t@if test -f .dnd-rel-files; then python3 scripts/dnd_rel.py clean .; fi");
         builder.AppendLine("\t@rm -rf $(BUILD) $(OUTPUT).elf $(OUTPUT)." + suffix + " $(OUTPUT).dnd-report.txt");
         if (platform == "gamecube")
             builder.AppendLine("\t@$(MAKE) --no-print-directory -f boot/gamecube/Makefile OUTPUT=\"$(CURDIR)/apploader\" clean");
         builder.AppendLine("else");
         builder.AppendLine(".DEFAULT_GOAL := $(OUTPUT)." + suffix);
         builder.AppendLine("DEPENDS := $(OFILES:.o=.d)");
+        if (rel)
+        {
+            // Compile one ordinary relocatable object per module. Keep these out
+            // of the host link, including the host's whole-program LTO pass.
+            builder.AppendLine(".DELETE_ON_ERROR:");
+            builder.AppendLine("REL_TOOL := ../scripts/dnd_rel.py");
+            builder.AppendLine("REL_NAMES := $(shell python3 $(REL_TOOL) names ..)");
+            builder.AppendLine("ifeq ($(strip $(REL_NAMES)),)");
+            builder.AppendLine("$(error Failed to read GameCube REL module names)");
+            builder.AppendLine("endif");
+            builder.AppendLine("REL_OBJECTS := $(addprefix dnd-rel-,$(addsuffix .o,$(REL_NAMES)))");
+            builder.AppendLine("REL_FILES := $(addprefix ../modules/,$(addsuffix .rel,$(REL_NAMES)))");
+            builder.AppendLine("DEPENDS += $(REL_OBJECTS:.o=.d) dnd_rel_registry.d");
+            builder.AppendLine("ifneq ($(words $(wildcard $(REL_FILES))),$(words $(REL_FILES)))");
+            builder.AppendLine("$(OUTPUT).elf: dnd-force-flags");
+            builder.AppendLine("endif");
+            builder.AppendLine("ifeq ($(wildcard dnd-rel-imports.rsp),)");
+            builder.AppendLine("dnd_rel_registry.c: dnd-force-flags");
+            builder.AppendLine("endif");
+            builder.AppendLine("dnd-rel-%.o: ../rel/%.c .dnd-native-flags");
+            builder.AppendLine("\t$(CC) $(CFLAGS) -fno-lto -fno-pic -msdata=none -fno-common -fno-section-anchors -fno-jump-tables -fno-asynchronous-unwind-tables -fno-unwind-tables -MMD -MP -c $< -o $@");
+            builder.AppendLine("dnd_rel_registry.c: $(REL_OBJECTS) ../rel/modules.json $(REL_TOOL)");
+            builder.AppendLine("\tpython3 $(REL_TOOL) prepare ..");
+            builder.AppendLine("dnd_rel_registry.o: dnd_rel_registry.c .dnd-native-flags");
+            builder.AppendLine("\t$(CC) $(CFLAGS) -fno-lto -MMD -MP -c $< -o $@");
+            builder.AppendLine("$(OUTPUT).elf: dnd_rel_registry.o");
+        }
         // Flags are prerequisites, not a filename convention. A warm native
         // directory must rebuild when switching the optimization control.
         builder.AppendLine(".PHONY: dnd-force-flags");
@@ -528,11 +572,14 @@ internal static class GameCubeBundle
             builder.AppendLine("\telf2dol $< $@");
             builder.AppendLine("\tpython3 \"$(DOL_VALIDATOR)\" --pad $@" + (platform == "gamecube"
                 ? " --report $(OUTPUT).dnd-report.txt --heap $(DND_MANAGED_HEAP_BYTES) --heap-storage $(DND_HEAP_STORAGE) --nm \"$(DEVKITPPC)/bin/powerpc-eabi-nm\"" : ""));
+            if (rel) builder.AppendLine("\tpython3 $(REL_TOOL) verify .. $@");
             if (debugSymbols)
                 builder.AppendLine("\tpython3 \"$(dir $(OUTPUT))scripts/dnd_debug_addresses.py\" --elf $(OUTPUT).elf --source-map \"$(dir $(OUTPUT))dnd-il-debug.json\" --output $(OUTPUT).dnd-addresses.json --readelf \"$(DEVKITPPC)/bin/powerpc-eabi-readelf\"");
         }
         builder.AppendLine("$(OUTPUT).elf: $(OFILES) .dnd-native-flags" + (usesEntropy ? " $(ENTROPY_LIBRARY)" : "") + overlays + (bbaOverlay ? " $(BBA_OVERLAY)" : ""));
-        builder.AppendLine("\t$(CC) $(OFILES) $(LDFLAGS) $(LIBPATHS) $(LIBS) -o $@");
+        builder.AppendLine("\t$(CC) $(OFILES)" + (rel ? " dnd_rel_registry.o @dnd-rel-imports.rsp" : "") +
+            " $(LDFLAGS) $(LIBPATHS) $(LIBS) -o $@");
+        if (rel) builder.AppendLine("\tpython3 $(REL_TOOL) pack .. $@");
         builder.AppendLine("-include $(DEPENDS)");
         builder.AppendLine("endif");
         return builder.ToString();

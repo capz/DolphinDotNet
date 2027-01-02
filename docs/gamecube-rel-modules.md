@@ -1,6 +1,6 @@
 # GameCube relocatable modules
 
-**Design proposal · API selected · Implementation pending**
+**GameCube · REL v3 · Experimental**
 
 A game can load the code for a screen, use it, and give the memory back before
 starting the next screen. The GameCube executable (`.dol`) keeps running. Each
@@ -76,8 +76,7 @@ internal static class Title
 }
 ```
 
-The SDK generates the following surface in the same namespace. This table is
-the proposed contract for the example above.
+The SDK generates the owner in the same namespace as the class.
 
 | Developer writes | SDK supplies |
 | --- | --- |
@@ -112,6 +111,25 @@ for arguments and results. The [handoff](gamecube-rel-handoff.md#managed-boundar
 defines the supported types. Keep menu state in local objects. Managed static
 fields persist across loads and their type initializers run under normal
 process-wide rules. Native BSS starts at zero on every load.
+
+## Building and deploying
+
+Use the DolphinDotNet SDK and reference `DolphinDotNet.GameCube`. The generator
+runs even with `DndBuildNative=false`, so code completion and diagnostics work
+before a PowerPC build. Call the generated owner from game code. A direct call
+to `Title.Run` or a delegate to that method produces diagnostic `DNDREL003`.
+
+Run `dotnet build -c Release`. Deploy the DOL and its matching `modules/`
+directory together. For a disc, include the directory in the filesystem
+table under the game's content root. For SD, copy the same directory under
+the bound content root. A bare DOL cannot supply the files. Rebuild and ship
+the pair together whenever the host changes. The loader verifies the exact
+file length and digest before executing any module code.
+
+For manual builds use `--bundle` and Make. The native directory contains
+`Game.dol`, `modules/*.rel` and `Game.dnd-report.txt`. Read `DEPENDENCIES.txt`
+to check which methods actually moved. See the [bootable two-module example](gamecube-rel-handoff.md#reproduce-the-smoke-test)
+for a working disc layout and failure checks.
 
 ## Reading ModuleInfo
 
@@ -176,13 +194,14 @@ tables and padding. The first loader keeps the whole file in memory.
 Adding `CodeSize` to `FileSize` would count the instructions twice.
 `MemoryUsage` excludes temporary loader scratch, allocator-private headers,
 the resident registry, managed heap objects and resources created by the
-screen. The runtime report must show peak loading costs and actual native
-memory recovered separately. A released block can help a later native
+screen. Measure peak usage and actual free memory separately.
+A released block can help a later native
 allocation without increasing the managed heap's capacity.
 
 ## Lifetime and failures
 
-- A successful load has one owner. A second load of the same live module fails. Different modules may coexist if memory permits. Reload after disposal creates a fresh owner.
+- A successful load has one owner. A second load of the same live module fails. Up to 16 different modules may coexist if memory permits. Reload after disposal creates a fresh owner.
+- You can call another loaded module through its owner. Reentering a module while one of its exports is active throws `InvalidOperationException`.
 - All loading, calls and disposal happen on the application executor. The first version rejects unloading during an active call. The owner stays valid so the caller can retry after the call returns.
 - Disposing a released owner again is harmless. Calling an export through it throws `ObjectDisposedException`, even if another instance has since reused the address.
 - Missing files, invalid contents, incompatible builds and insufficient memory fail before the game receives an owner. The loader unwinds partial work. A menu error propagates through the normal managed exception path.
