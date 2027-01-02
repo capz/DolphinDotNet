@@ -491,14 +491,20 @@ int dnd_model_draw_animated(int token,DndArray *transform,DndArray *channels) {
 /* A synchronous batch borrows the caller's flattened matrices. References are
  * bounded and application-executor-owned; no model handles or pointers survive
  * this call. Opaque meshes from all instances precede the global alpha pass. */
-typedef struct {unsigned object,mesh,sequence;float depth;} ModelSubmission;
+typedef struct {uint16_t object,mesh;float depth;} ModelSubmission;
 #define MODEL_SUBMISSION_LIMIT 4096
+_Static_assert(DND_INSTANCE_SLOTS-1<=UINT16_MAX,"Model object index exceeds 16 bits");
+_Static_assert(MODEL_SUBMISSION_LIMIT-1<=UINT16_MAX,"Model mesh index exceeds 16 bits");
+_Static_assert(sizeof(ModelSubmission)==8,"Model submissions must fit in eight bytes");
 /* The total mesh bound applies to both passes together. Opaque submissions grow
  * from the front, alpha from the back; neither scratch slice survives this call
  * or is referenced by GX after a draw. */
 static ModelSubmission submissions[MODEL_SUBMISSION_LIMIT];
 static bool submission_later(ModelSubmission a,ModelSubmission b){
-  return a.depth>b.depth||(a.depth==b.depth&&a.sequence>b.sequence);
+  if(a.depth!=b.depth)return a.depth>b.depth;
+  /* Each object visits its meshes in ascending order. These indices
+   * reconstruct input order even for repeated handles and empty objects. */
+  return a.object!=b.object?a.object>b.object:a.mesh>b.mesh;
 }
 static void submission_sift(ModelSubmission *alpha_submissions,unsigned count,unsigned root){
   for(;;){unsigned child=root*2+1;if(child>=count)return;
@@ -517,7 +523,7 @@ static bool opaque_later(ModelSubmission a,ModelSubmission b,DndInstance *const 
     if(ca!=cb)return ca>cb;
     if(a.depth!=b.depth)return a.depth>b.depth; /* Opaque winding key. */
   }
-  return a.sequence>b.sequence;
+  return a.object>b.object;
 }
 static void opaque_sift(ModelSubmission *opaque_submissions,unsigned count,unsigned root,DndInstance *const *instances){
   for(;;){unsigned child=root*2+1;if(child>=count)return;
@@ -585,17 +591,17 @@ static int draw_models(DndArray *tokens,DndArray *matrices,int count,bool rigid)
       if(dnd_model_translucent(in,(unsigned)mesh->material)){
         float depth=mv[2]*mesh->center[0]+mv[6]*mesh->center[1]+mv[10]*mesh->center[2]+mv[14];
         if(!isfinite(depth))return -1;
-        submissions[MODEL_SUBMISSION_LIMIT-1-alpha_count]=(ModelSubmission){(unsigned)i,j,alpha_count,depth};alpha_count++;
+        submissions[MODEL_SUBMISSION_LIMIT-1-alpha_count]=(ModelSubmission){(uint16_t)i,(uint16_t)j,depth};
+        alpha_count++;
       }else{
         float winding=mirrored&&!model->material[mesh->material].two?1:0;
-        submissions[opaque_count]=(ModelSubmission){(unsigned)i,j,opaque_count,winding};
+        submissions[opaque_count]=(ModelSubmission){(uint16_t)i,(uint16_t)j,winding};
         opaque_count++;
       }
     }
   }
   ModelSubmission *opaque_submissions=submissions,*alpha_submissions=submissions+MODEL_SUBMISSION_LIMIT-alpha_count;
-  /* Depth plus the original sequence restores stable alpha order, regardless
-   * of its backwards insertion into the shared scratch table. */
+  /* Equal depths recover object/mesh order despite backwards insertion. */
   for(unsigned i=alpha_count/2;i>0;i--)submission_sift(alpha_submissions,alpha_count,i-1);
   for(unsigned end=alpha_count;end>1;end--){ModelSubmission t=alpha_submissions[0];alpha_submissions[0]=alpha_submissions[end-1];alpha_submissions[end-1]=t;submission_sift(alpha_submissions,end-1,0);}
   if(model_state_cache_enabled){

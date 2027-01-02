@@ -2,15 +2,16 @@
 
 `Renderer.DrawModels` and the model portion of `RenderQueue` now flatten and
 group opaque submeshes by shared model, material and mesh. Limits remain 128
-objects and 4096 total meshes. Opaque and translucent submissions share one
-64 KiB static table, growing from opposite ends within that combined mesh limit.
-This replaces two separate 64 KiB tables and saves 65,536 bytes of native static
-memory without allocating per frame. Global stable back-to-front translucency
-remains a separate pass; it is not reordered by material. Equal-depth translucent
-meshes retain input order, including batches at the 4096-mesh limit.
-The saving applies to executables that link this model batching path; builds
-using section garbage collection can already omit the table when they only use
-ordinary meshes or individual model draws.
+objects and 4096 total meshes. The same limits apply to `DrawRigidModels`.
+Opaque and translucent submissions grow from opposite ends of one 32 KiB
+static table. Each entry holds two 16-bit indices and one float. The object
+and mesh indices recover input order for equal-depth translucent meshes,
+including repeated instances and empty object slots. The global back-to-front
+translucency pass stays independent of opaque material sorting.
+
+This saves 32,768 bytes of native static memory over the previous shared
+64 KiB table. Linker section collection can omit the table entirely when an
+application only calls ordinary mesh draws or individual model draws.
 
 Within one native batch, compatible repeated materials reuse GX depth/blend,
 alpha, TEV, sampler and texture-object state. Object/normal matrices, mirrored
@@ -22,9 +23,9 @@ source/layout changes and are marked dirty across imported models. No state
 pointers are trusted across native model batch boundaries.
 
 Unbatched calls and unsupported indexed inputs retain their previous paths.
-This is state/submission reuse, not hardware instancing or polygon reduction.
-Do not substitute `DrawMeshBatch` merely to reduce native calls: its current
-shared-transform implementation expands into direct staging chunks.
+[Prepared rigid skins](model-assets-runtime.md#rigid-skins-on-gx) can also
+share a display list and GX palette across compatible opaque copies.
+`DrawMeshBatch` expands shared-transform geometry into direct staging chunks.
 
 Native diagnostic `dnd_model_state_cache(-1)` queries the default-on mode. Zero
 and one switch it outside device/model frames; other values are rejected. It is

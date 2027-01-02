@@ -154,7 +154,11 @@ void GX_TexCoord2f32(float u,float v){assert(uv_index<6);state.uv[uv_index++]=u;
 void GX_End(void){assert(position_index==9&&color_index==3&&uv_index==6);
  if(boundary_mode){
   unsigned at=(unsigned)boundary_draws++,object,mesh;bool alpha=boundary_mode==2||(boundary_mode==3&&at>=2048);
-  if(boundary_mode==2){object=at/32;mesh=at%32;}
+  if(boundary_mode>=4){
+   object=127;mesh=at%1024;alpha=boundary_mode==5;
+   assert(state.cutoff==(int)((at/1024)*.25f*255));
+  }
+  else if(boundary_mode==2){object=at/32;mesh=at%32;}
   else if(boundary_mode==3&&alpha){at-=2048;object=at/16;mesh=(at%16)*2+1;}
   else if(boundary_cached){object=at%128;mesh=at/128;mesh=boundary_mode==3?mesh*2:mesh<16?mesh*2:(mesh-16)*2+1;}
   else{unsigned per_object=boundary_mode==3?16:32;object=at/per_object;mesh=(at%per_object)*(boundary_mode==3?2:1);}
@@ -296,6 +300,26 @@ static void submission_boundaries(DndArray *camera,const unsigned char *data,con
   instances[127].model=&model;
   assert(dnd_model_frame_end()==0);
  }
+ /* Reach mesh index 4095 at the last object slot in a sparse batch. The
+  * cutoff identifies the high two bits and the node identifies the low ten.
+  * Equal translucent depths must preserve all 4096 mesh indices in order. */
+ DndMesh *wide=calloc(4096,sizeof(*wide));float *nodes=calloc(1024,64);assert(wide&&nodes);
+ DndMaterial groups[4];
+ for(unsigned i=0;i<4;i++){groups[i]=materials[0];groups[i].cutoff=i*.25f;}
+ for(unsigned i=0;i<1024;i++){dnd_model_identity(nodes+16*i);nodes[16*i+12]=(float)i;}
+ for(unsigned i=0;i<4096;i++){
+  wide[i]=meshes[0];wide[i].node=(int)(i%1024);wide[i].material=(int)(i/1024);
+ }
+ model.mesh=wide;model.meshes=4096;model.material=groups;model.materials=4;model.nodes=1024;
+ instances[127].global=nodes;memset(ids->data,0,127*sizeof(int));
+ assert(!dnd_model_frame_begin(camera,camera));
+ for(int mode=4;mode<=5;mode++){
+  for(unsigned i=0;i<4;i++)groups[i].mode=3|(mode==5?4:0);
+  boundary_draws=0;boundary_mode=mode;
+  assert(!dnd_model_draw_models(ids,worlds,128)&&boundary_draws==4096);
+  boundary_mode=0;
+ }
+ assert(!dnd_model_frame_end());free(nodes);free(wide);
  assert(dnd_model_state_cache(1)==1);memcpy(dnd_instances,saved,sizeof(saved));free(instances);free(ids);free(worlds);
 }
 #include "model_rigid_gx.inc"

@@ -118,20 +118,20 @@ The existing 4,096-mesh batch limit applies to the total number of opaque and
 alpha meshes. Previously, each pass reserved its own 4,096-entry table even
 though both could not be full at the same time. A single table now grows opaque
 entries from its front and alpha entries from its back. Opaque and alpha slices
-are still sorted independently. Original sequence numbers preserve alpha order
-for equal depths despite insertion from the back.
+are still sorted independently. Each entry holds a 16-bit object index, a
+16-bit mesh index and one float. The indices recover original traversal order
+for ties, including equal-depth alpha meshes inserted from the back.
 
-`ModelSubmission` is 16 B, so replacing two tables with one saves **65,536 B of
-static native storage** when `dnd_model_draw_models` is retained by the linker.
-Production `model_graphics.o`, built with the recording fixture flags, changed
-from 158,904 to 93,368 B of BSS. Its text changed from 16,296 to 16,307 B (+11 B)
-on the host compiler. Those object-file figures are compiler-specific, and
-linker section collection can omit this scratch entirely from an application
-which only draws raw meshes.
+The original two 64 KiB tables occupied 128 KiB. Sharing a single table saved
+64 KiB. Reducing `ModelSubmission` from 16 to 8 bytes saves **another 32 KiB**
+for a current total of 32 KiB. The reduction affects static MEM1 (BSS).
+Linker section collection can omit this scratch entirely from applications
+that only draw raw meshes or individual model instances.
 
 Recording tests verify every submitted mesh for 4,096 all-opaque, all-alpha and
 mixed batches in both cached and uncached state modes. They also check stable
-equal-depth order and rejection of a 4,097-mesh batch before any draw occurs.
+equal-depth order through mesh index 4,095 at object index 127, and rejection
+of a 4,097-mesh batch before any draw occurs.
 No heap allocation was added to submissions.
 
 ## Native model skin workspace

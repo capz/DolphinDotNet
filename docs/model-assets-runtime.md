@@ -252,7 +252,7 @@ PBR shading or silently opt into normal/metallic/roughness approximation.
 `Renderer.DrawModels(objects, instanceScratch, worldScratch)` uses the active
 frame camera, submits all opaque meshes first, then sorts translucent submeshes
 across all objects by transformed mesh center. It validates the whole batch before
-submission, uses caller-managed scratch and 64 KiB of fixed native scratch, and
+submission, uses caller-managed scratch and 32 KiB of fixed native scratch, and
 accepts at most 128 objects / 4096 meshes. Equal depths retain input/mesh order.
 The older `DrawModelsBackToFront` helper only sorts whole objects by origin.
 Neither algorithm resolves intersections or sorts individual triangles.
