@@ -26,6 +26,13 @@ and stale handles, and reloads the same module 100 times. Look for
 The [disc builder](../tests/RelModuleSmoke/disc.py) is a minimal fixture
 for these two files. It uses the SDK's own apploader.
 
+In the release smoke test under Dolphin, the title REL contained 696 bytes
+of executable code, no data or BSS, and 1,144 bytes on disk. Its rounded
+image occupied 1,152 bytes. The second REL occupied 160 bytes. These are
+measurements from one toolchain build. The synthetic host fixtures
+also exercise nonzero BSS. A one-byte change in the disc's title REL
+produced `InvalidDataException` before the first export could execute.
+
 For an isolated package check use
 `python3 tests/rel_module_generator.py --feed out/packages` after
 `python3 eng/pack.py --include-tools --version <version>`.
@@ -201,8 +208,28 @@ The registry never recycles a token, even when the allocator reuses an address.
 
 The SDK implementation starts from [DolphinDotNet a1bb4a8](https://github.com/capz/DolphinDotNet/commit/a1bb4a879a812a249e009daab0083f1ded2dcf0f)
 and [AnimalTown 9f8b60d](https://github.com/capz/AnimalTown/commit/9f8b60d0ef90b533ec57fea5486666f1c45577f1).
-The Hypercube dependency pins GameCube 0.3.0. Update that dependency before shipping. Use the same game commit,
-SDK, profile, cooked data and optimization flags for each pair of measurements.
+The Hypercube dependency pins GameCube 0.3.0. Update that dependency before
+shipping. Use the same game commit, SDK, profile, cooked data and optimization
+flags for each pair of measurements.
+
+### What the prototype established
+
+A scratch build wrapped `RunMenu` in a single typed export. The request
+held `DevConfig`, `UserOptions` and the launch error. The result retained a
+`StartupTown` reference and the action flags. The managed build succeeded
+with a local SDK override. For this large game, the experiment also used
+a separate compiler build with indexed lookups and batched virtual method
+discovery. Those traversal changes are outside the SDK implementation.
+
+The resulting PowerPC module object contained 54 methods, 65,304 bytes of
+code, four bytes of data and zero BSS. The packer accepted 2,617 relocations
+and identified 268 host imports. Of the methods on `TitleScreen`, 24 moved
+and 33 remained resident, including interface dispatch and disposal. A
+final game link, an identical resident control and a boot test are still
+needed to measure the net memory benefit. The object's code size alone
+cannot establish that benefit.
+
+### Steps for the game
 
 1. **Start with the menu.** Extract the current private `RunMenu` in
    [TitleScreen.cs](https://github.com/capz/AnimalTown/blob/9f8b60d0ef90b533ec57fea5486666f1c45577f1/game/AnimalTown.GameCube/TitleScreen.cs#L109-L138)
