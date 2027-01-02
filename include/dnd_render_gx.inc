@@ -14,7 +14,7 @@ bool dnd_draw_backend_scene_active(void){return scene_options_active&&dnd_device
 static void scene_vector(const float *view,const float *p,float out[3],bool point){
     for(int i=0;i<3;i++)out[i]=view[i]*p[0]+view[i+4]*p[1]+view[i+8]*p[2]+(point?view[i+12]:0);
 }
-void dnd_draw_backend_scene(int lit,const float *view){
+void dnd_draw_backend_scene_source(int lit,const float *view,bool register_color){
     if(!dnd_draw_backend_scene_active()){return;}
     const float *p=scene_options;
     if(lit){
@@ -32,13 +32,16 @@ void dnd_draw_backend_scene(int lit,const float *view){
             GX_LoadLightObj(&light,GX_LIGHT0<<i);mask|=GX_LIGHT0<<i;
         }
         GX_SetChanAmbColor(GX_COLOR0A0,(GXColor){(u8)p[1],(u8)p[2],(u8)p[3],255});
-        GX_SetChanCtrl(GX_COLOR0,GX_ENABLE,GX_SRC_REG,GX_SRC_VTX,mask,GX_DF_CLAMP,GX_AF_SPOT);
-        GX_SetChanCtrl(GX_ALPHA0,GX_DISABLE,GX_SRC_REG,GX_SRC_VTX,GX_LIGHTNULL,GX_DF_NONE,GX_AF_NONE);
+        GX_SetChanCtrl(GX_COLOR0,GX_ENABLE,GX_SRC_REG,register_color?GX_SRC_REG:GX_SRC_VTX,mask,GX_DF_CLAMP,GX_AF_SPOT);
+        GX_SetChanCtrl(GX_ALPHA0,GX_DISABLE,GX_SRC_REG,register_color?GX_SRC_REG:GX_SRC_VTX,GX_LIGHTNULL,GX_DF_NONE,GX_AF_NONE);
     }
     int fog=(int)p[4];
     u8 kind=fog==1?GX_FOG_PERSP_LIN:fog==2?GX_FOG_PERSP_EXP:fog==3?GX_FOG_PERSP_EXP2:GX_FOG_NONE;
     if(fog&&p[12])kind|=8; /* GX orthographic fog bit. */
     GX_SetFog(kind,fog?p[5]:0,fog?p[6]:1,p[10],p[11],(GXColor){(u8)p[7],(u8)p[8],(u8)p[9],255});
+}
+void dnd_draw_backend_scene(int lit,const float *view){
+    dnd_draw_backend_scene_source(lit,view,false);
 }
 static bool managed_style_active(void){return style_options_active&&(dnd_device_pass()==1||dnd_device_pass()==2);}
 static const float *managed_sampling(int slot){

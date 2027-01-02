@@ -9,6 +9,9 @@
 #endif
 __attribute__((weak)) bool dnd_draw_backend_scene_active(void){return false;}
 __attribute__((weak)) void dnd_draw_backend_scene(int lit,const float *view){(void)lit;(void)view;}
+__attribute__((weak)) void dnd_draw_backend_scene_source(int lit,const float *view,bool register_color){
+  (void)register_color;dnd_draw_backend_scene(lit,view);
+}
 __attribute__((weak)) void dnd_draw_backend_imported_sampler(void *o,int s,int n,int l,int u,int v){(void)o;(void)s;(void)n;(void)l;(void)u;(void)v;}
 #if defined(DND_MODEL_GX_TEST)
 __attribute__((weak)) void dnd_draw_backend_projection(const float *projection,bool ortho){
@@ -23,6 +26,13 @@ static const float *animated_material_channels;
 static unsigned animated_material_count;
 static const float *animated_mesh_visibility;
 #define DND_ANIM_CHANNELS 12
+/* Synchronous opaque groups borrow the submission's pose/world pointers only
+ * during draw_model_selected. Ordinary, blended and tail draws use slot zero. */
+typedef struct {
+  DndInstance *instances[DND_MATRIX_SLOTS];
+  const float *worlds[DND_MATRIX_SLOTS];
+} RigidGroup;
+static const RigidGroup *rigid_group;
 static bool indexed_models_enabled=true;
 static bool model_state_cache_enabled=true,model_batch_active;
 static bool model_batch_light_ready,model_batch_vertex_ready;
@@ -58,6 +68,7 @@ int dnd_model_indexed_path(int enabled){
   indexed_models_enabled=enabled!=0;return enabled;
 }
 #if defined(DND_GAMECUBE_STORAGE) || defined(DND_MODEL_GX_TEST)
+#include "dnd_rigid_palette.inc"
 #include "dnd_indexed_model.inc"
 #include "dnd_authored_model.inc"
 #endif
@@ -173,6 +184,7 @@ int dnd_model_draw_material(int token,DndArray *transform,int tex,int secondary,
   if((flags&192)&&!tex&&!secondary)return -1;
   if(effect&&(((effect->texture&1)&&!tex)||((effect->texture&2)&&!secondary)))return -1;
   DndModel *model=in->model;
+  if(model->rigid)return -1; /* Full material replacement requires CPU output. */
   /* Validate every submitted transform/skinned buffer before sorting or GX. */
   for(unsigned i=0;i<model->meshes;i++){
     DndMesh *mesh=&model->mesh[i];float object[16],mv[16],inverse[16];
@@ -226,6 +238,7 @@ int dnd_model_draw_effect(int token, DndArray *transform, int effect_token) {
 }
 static int draw_model_selected(DndInstance *in,const float world[16],const DndDrawEffect *effect,int filter,int only) {
   DndModel *model=in->model;
+  if(model->rigid&&in->evaluation!=DND_POSE_READY)return -1;
   if(only<0)dnd_model_sort_draws(in, world, frame_view);
   for (unsigned draw = 0; draw < (only>=0?1:model->meshes); draw++) {
     unsigned mi = only>=0?(unsigned)only:in->draw_order ? in->draw_order[draw] : draw;
@@ -237,7 +250,7 @@ static int draw_model_selected(DndInstance *in,const float world[16],const DndDr
     if (mesh->skin < 0)
       dnd_model_multiply(object, world, in->global + (unsigned)mesh->node * 16);
     else {
-      if (!in->vertices[mi])
+      if (!model->rigid && !in->vertices[mi])
         return -1;
       memcpy(object, world, 64);
     }
@@ -265,7 +278,7 @@ static int draw_model_selected(DndInstance *in,const float world[16],const DndDr
     /* Common to direct, indexed and authored model emission. A loader can mark
      * new image bytes without issuing GX from its service executor. */
     if(dnd_model_take_texture_publication())dnd_draw_backend_publish_texture();
-    dnd_performance_add_triangles(mesh->indices / 3);
+    dnd_performance_add_triangles(mesh->indices / 3 * (rigid_group?model->rigid->copies:1));
     unsigned bindings=0;
 #if defined(DND_GAMECUBE_STORAGE) || defined(DND_MODEL_GX_TEST)
     bool reuse=!authored&&model_batch_active&&anim==NULL&&batch_model==model&&batch_material==mat&&batch_tint==in->tint_rgba;
@@ -274,7 +287,9 @@ static int draw_model_selected(DndInstance *in,const float world[16],const DndDr
     for (int r = 0; r < 3; r++)
       for (int c = 0; c < 4; c++)
         matrix[r][c] = mv[c * 4 + r];
-    GX_LoadPosMtxImm(matrix, GX_PNMTX0);
+    if(model->rigid) {
+      if(!load_rigid_palette(in,mesh,mv,!(mat->mode&2)))return -1;
+    } else GX_LoadPosMtxImm(matrix, GX_PNMTX0);
     GX_SetCurrentMtx(GX_PNMTX0);
     float determinant =
         object[0] * (object[5] * object[10] - object[9] * object[6]) -
@@ -360,7 +375,8 @@ static int draw_model_selected(DndInstance *in,const float world[16],const DndDr
 #endif
 #if defined(DND_GAMECUBE_STORAGE) || defined(DND_MODEL_GX_TEST)
     bool custom_scene=dnd_draw_backend_scene_active();
-    if(!authored&&indexed_model(mesh,mat,mv,normal,custom_scene,anim!=NULL,mesh->skin>=0?in->vertices[mi]:NULL,bindings))continue;
+    if(!authored&&indexed_model(mesh,mat,mv,normal,custom_scene,anim!=NULL,mesh->skin>=0&&!model->rigid?in->vertices[mi]:NULL,bindings,model->rigid,mi))continue;
+    if(model->rigid)return -1; /* No expanded vertex stream exists. */
     // A preceding mesh may have used indexed/register-color descriptors.
     GX_ClearVtxDesc();GX_SetVtxDesc(GX_VA_POS,GX_DIRECT);GX_SetVtxDesc(GX_VA_CLR0,GX_DIRECT);GX_SetVtxDesc(GX_VA_TEX0,GX_DIRECT);
     model_batch_vertex_ready=false;
@@ -448,7 +464,7 @@ int dnd_model_draw_animated(int token,DndArray *transform,DndArray *channels) {
   dnd_performance_drawing_api();
   DndInstance *in=dnd_instance_find(token);
   float world[16];
-  if(!in||!in->model->ready||!dnd_model_frame_active||
+  if(!in||!in->model->ready||in->model->rigid||!dnd_model_frame_active||
      !matrix_array(transform,world)||animated_material_channels||
      !channels||channels->element_size!=4||channels->elements_are_references||
      in->model->materials>4096 ||
@@ -475,14 +491,20 @@ int dnd_model_draw_animated(int token,DndArray *transform,DndArray *channels) {
 /* A synchronous batch borrows the caller's flattened matrices. References are
  * bounded and application-executor-owned; no model handles or pointers survive
  * this call. Opaque meshes from all instances precede the global alpha pass. */
-typedef struct {unsigned object,mesh,sequence;float depth;} ModelSubmission;
+typedef struct {uint16_t object,mesh;float depth;} ModelSubmission;
 #define MODEL_SUBMISSION_LIMIT 4096
+_Static_assert(DND_INSTANCE_SLOTS-1<=UINT16_MAX,"Model object index exceeds 16 bits");
+_Static_assert(MODEL_SUBMISSION_LIMIT-1<=UINT16_MAX,"Model mesh index exceeds 16 bits");
+_Static_assert(sizeof(ModelSubmission)==8,"Model submissions must fit in eight bytes");
 /* The total mesh bound applies to both passes together. Opaque submissions grow
  * from the front, alpha from the back; neither scratch slice survives this call
  * or is referenced by GX after a draw. */
 static ModelSubmission submissions[MODEL_SUBMISSION_LIMIT];
 static bool submission_later(ModelSubmission a,ModelSubmission b){
-  return a.depth>b.depth||(a.depth==b.depth&&a.sequence>b.sequence);
+  if(a.depth!=b.depth)return a.depth>b.depth;
+  /* Each object visits its meshes in ascending order. These indices
+   * reconstruct input order even for repeated handles and empty objects. */
+  return a.object!=b.object?a.object>b.object:a.mesh>b.mesh;
 }
 static void submission_sift(ModelSubmission *alpha_submissions,unsigned count,unsigned root){
   for(;;){unsigned child=root*2+1;if(child>=count)return;
@@ -496,7 +518,12 @@ static bool opaque_later(ModelSubmission a,ModelSubmission b,DndInstance *const 
   int am=ma->mesh[a.mesh].material,bm=mb->mesh[b.mesh].material;
   if(am!=bm)return am>bm;
   if(a.mesh!=b.mesh)return a.mesh>b.mesh;
-  return a.sequence>b.sequence;
+  if(ma->rigid){
+    unsigned ca=instances[a.object]->tint_rgba,cb=instances[b.object]->tint_rgba;
+    if(ca!=cb)return ca>cb;
+    if(a.depth!=b.depth)return a.depth>b.depth; /* Opaque winding key. */
+  }
+  return a.object>b.object;
 }
 static void opaque_sift(ModelSubmission *opaque_submissions,unsigned count,unsigned root,DndInstance *const *instances){
   for(;;){unsigned child=root*2+1;if(child>=count)return;
@@ -504,37 +531,77 @@ static void opaque_sift(ModelSubmission *opaque_submissions,unsigned count,unsig
     if(!opaque_later(opaque_submissions[child],opaque_submissions[root],instances))return;
     ModelSubmission temp=opaque_submissions[root];opaque_submissions[root]=opaque_submissions[child];opaque_submissions[child]=temp;root=child;}
 }
-int dnd_model_draw_models(DndArray *tokens,DndArray *matrices,int count){
+static bool rigid_mirrored(const float *m) {
+  return m[0]*(m[5]*m[10]-m[9]*m[6])-m[4]*(m[1]*m[10]-m[9]*m[2])
+      +m[8]*(m[1]*m[6]-m[5]*m[2])<0;
+}
+/* Inputs are sorted by model, mesh, tint, winding, then original order.
+ * Only full compatible groups use the second list. A tail uses single lists. */
+static unsigned collect_rigid_group(RigidGroup *group,const ModelSubmission *items,
+                                    unsigned count,DndInstance *const *instances,
+                                    const float *const *worlds) {
+  const DndInstance *first=instances[items->object];
+  const DndRigidSkin *plan=first->model->rigid;
+  if(!plan||!plan->lists[items->mesh].group_bytes||plan->copies>count)return 1;
+  for(unsigned i=0;i<plan->copies;i++) {
+    DndInstance *in=instances[items[i].object];
+    if(in->model!=first->model||items[i].mesh!=items->mesh||
+       in->tint_rgba!=first->tint_rgba||items[i].depth!=items->depth)return 1;
+    group->instances[i]=in;
+    group->worlds[i]=worlds[items[i].object];
+  }
+  return plan->copies;
+}
+static int draw_models(DndArray *tokens,DndArray *matrices,int count,bool rigid) {
   dnd_performance_drawing_api();
   if(!dnd_model_frame_active||count<0||count>DND_INSTANCE_SLOTS||!tokens||!matrices||
-     tokens->element_size!=4||tokens->elements_are_references||tokens->length<(unsigned)count||
-     matrices->element_size!=4||matrices->elements_are_references||matrices->length<(unsigned)count*16)return -1;
-  int *ids=(int*)tokens->data;float *worlds=(float*)matrices->data;unsigned alpha_count=0,opaque_count=0,total=0;
+     tokens->element_size!=4||tokens->elements_are_references||tokens->length<(unsigned)count)return -1;
+  if(rigid) {
+    if(matrices->element_size!=sizeof(DndArray*)||!matrices->elements_are_references||
+       matrices->length<(unsigned)count)return -1;
+  } else if(matrices->element_size!=4||matrices->elements_are_references||
+            matrices->length<(unsigned)count*16)return -1;
+  int *ids=(int*)tokens->data;
+  unsigned alpha_count=0,opaque_count=0,total=0;
+  const float *worlds[DND_INSTANCE_SLOTS];
   /* The synchronous batch owns its executor until it returns, so resolved
    * instances remain alive through sorting and both emission passes. */
   DndInstance *instances[DND_INSTANCE_SLOTS]={0};
   // All validation precedes sorting, accounting or any GX submissions.
   for(int i=0;i<count;i++){
-    if(!ids[i])continue;
+    if(!ids[i]&&!rigid)continue;
     DndInstance *in=dnd_instance_find(ids[i]);if(!in||!in->model->ready)return -1;
     instances[i]=in;
-    float *world=worlds+i*16;for(int k=0;k<16;k++)if(!isfinite(world[k]))return -1;
+    if(rigid){
+      DndArray *matrix=((DndArray *const*)matrices->data)[i];
+      if(!in->model->rigid||!matrix||matrix->element_size!=4||
+         matrix->elements_are_references||matrix->length!=16)return -1;
+      worlds[i]=(const float*)matrix->data;
+    }else worlds[i]=(const float*)matrices->data+i*16;
+    const float *world=worlds[i];
+    for(int k=0;k<16;k++)if(!isfinite(world[k]))return -1;
     DndModel *model=in->model;if(model->meshes>MODEL_SUBMISSION_LIMIT-total)return -1;total+=model->meshes;
+    if(model->rigid&&in->evaluation!=DND_POSE_READY)return -1;
+    bool mirrored=model->rigid&&rigid_mirrored(world);
     for(unsigned j=0;j<model->meshes;j++){
       DndMesh *mesh=&model->mesh[j];float object[16],mv[16],inverse[16];
       if(mesh->skin<0)dnd_model_multiply(object,world,in->global+(unsigned)mesh->node*16);
-      else {if(!in->vertices[j])return -1;memcpy(object,world,64);}
+      else {if(!model->rigid&&!in->vertices[j])return -1;memcpy(object,world,64);}
       dnd_model_multiply(mv,frame_view,object);if(!dnd_model_inverse(inverse,mv))return -1;
       if(dnd_model_translucent(in,(unsigned)mesh->material)){
         float depth=mv[2]*mesh->center[0]+mv[6]*mesh->center[1]+mv[10]*mesh->center[2]+mv[14];
         if(!isfinite(depth))return -1;
-        submissions[MODEL_SUBMISSION_LIMIT-1-alpha_count]=(ModelSubmission){(unsigned)i,j,alpha_count,depth};alpha_count++;
-      }else{submissions[opaque_count]=(ModelSubmission){(unsigned)i,j,opaque_count,0};opaque_count++;}
+        submissions[MODEL_SUBMISSION_LIMIT-1-alpha_count]=(ModelSubmission){(uint16_t)i,(uint16_t)j,depth};
+        alpha_count++;
+      }else{
+        float winding=mirrored&&!model->material[mesh->material].two?1:0;
+        submissions[opaque_count]=(ModelSubmission){(uint16_t)i,(uint16_t)j,winding};
+        opaque_count++;
+      }
     }
   }
   ModelSubmission *opaque_submissions=submissions,*alpha_submissions=submissions+MODEL_SUBMISSION_LIMIT-alpha_count;
-  /* Depth plus the original sequence restores stable alpha order, regardless
-   * of its backwards insertion into the shared scratch table. */
+  /* Equal depths recover object/mesh order despite backwards insertion. */
   for(unsigned i=alpha_count/2;i>0;i--)submission_sift(alpha_submissions,alpha_count,i-1);
   for(unsigned end=alpha_count;end>1;end--){ModelSubmission t=alpha_submissions[0];alpha_submissions[0]=alpha_submissions[end-1];alpha_submissions[end-1]=t;submission_sift(alpha_submissions,end-1,0);}
   if(model_state_cache_enabled){
@@ -544,12 +611,28 @@ int dnd_model_draw_models(DndArray *tokens,DndArray *matrices,int count){
 #if defined(DND_GAMECUBE_STORAGE) || defined(DND_MODEL_GX_TEST)
     batch_model=NULL;batch_material=NULL;
 #endif
-    for(unsigned i=0;i<opaque_count;i++){ModelSubmission s=opaque_submissions[i];if(draw_model_selected(instances[s.object],worlds+s.object*16,NULL,0,(int)s.mesh)<0){model_batch_active=false;return -1;}}
+    for(unsigned i=0;i<opaque_count;){
+      ModelSubmission s=opaque_submissions[i];
+      RigidGroup group;
+      unsigned copies=collect_rigid_group(&group,opaque_submissions+i,opaque_count-i,instances,worlds);
+      rigid_group=copies>1?&group:NULL;
+      int rc=draw_model_selected(instances[s.object],worlds[s.object],NULL,0,(int)s.mesh);
+      rigid_group=NULL;
+      if(rc<0){model_batch_active=false;return -1;}
+      i+=copies;
+    }
     model_batch_active=false;
-  }else for(int i=0;i<count;i++)if(instances[i]&&draw_model_selected(instances[i],worlds+i*16,NULL,1,-1)<0)return -1;
+  }else for(int i=0;i<count;i++)if(instances[i]&&draw_model_selected(instances[i],worlds[i],NULL,1,-1)<0)return -1;
   for(unsigned i=0;i<alpha_count;i++){
     ModelSubmission s=alpha_submissions[i];
-    if(draw_model_selected(instances[s.object],worlds+s.object*16,NULL,0,(int)s.mesh)<0)return -1;
+    if(draw_model_selected(instances[s.object],worlds[s.object],NULL,0,(int)s.mesh)<0)return -1;
   }
   return 0;
+}
+
+int dnd_model_draw_models(DndArray *tokens,DndArray *matrices,int count) {
+  return draw_models(tokens,matrices,count,false);
+}
+int dnd_model_draw_rigid_models(DndArray *tokens,DndArray *matrices,int count) {
+  return draw_models(tokens,matrices,count,true);
 }

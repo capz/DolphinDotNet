@@ -88,8 +88,9 @@ starts directly after the index array. All other section encodings are unchanged
 [Indexed GX submission](indexed-rigid-models.md) fetches packed positions,
 normals, colors and UVs for eligible lit and unlit meshes. The direct draw
 fallback decodes attributes for animated channels and unsupported transforms. Neither path
-allocates an expanded bind mesh. Skinned instances still need evaluated
-positions and normals, 24 bytes per vertex. Budget for those separately.
+allocates an expanded bind mesh. Default CPU-skinned instances need 24 bytes per
+vertex for evaluated positions and normals. The optional [GX palette
+path](#rigid-skins-on-gx) avoids that per-instance buffer.
 
 ## Load, animate and draw
 
@@ -128,6 +129,53 @@ renderer.EndFrame();
 Playback supports `Play`, `CrossFade`, `Pause`, `Resume`, `Stop`, `Seek` and `SetSpeed`. Speeds and time deltas must be nonnegative and finite. Crossfades blend two clips; starting a third while a fade is active fails. Missing channels use the rest pose; quaternion LINEAR tracks use shortest-path slerp, cubic tracks use the glTF Hermite/tangent rule followed by quaternion normalization. Root motion stays in the pose. `GetNodeName` and `ModelInstance.GetNodeTransform(index, float[16])` support bone/socket attachments; matrices are column-major, in model space. Multiply by the object's world matrix to obtain world coordinates. Stop restores the rest pose.
 
 CPU skinning supports four influences per vertex, up to 256 joints per skin and independently animated node ancestors. It computes skinned positions and inverse-transpose weighted normals into reusable aligned native buffers. Active pose evaluation and geometry stay in main RAM. Rendering uses native GX immediate triangle submission, RGB/alpha modulation, a fixed camera-facing diffuse direction plus ambient light, and restores the GX state required by the existing diagnostic overlay at frame end. F-Zero imports also support alpha/additive/custom GX blending with per-model mesh depth sorting; see [F-Zero loading](fzero-gx-loading.md). Hardware rendering/performance acceptance remains necessary; CI builds do not prove visual correctness. Use the shared GraphicsDevice and explicit pass boundaries when mixing model, mesh, raw GX and Draw2D submissions; see [Graphics APIs](graphics.md).
+
+## Rigid skins on GX
+
+Call `PrepareRigidSkin` between frames on the resident model **before** creating
+instances. A successful call returns the joint count and selects this plan for
+the model's lifetime. Zero means the requested plan was unavailable and leaves
+the model unchanged. Check `RigidSkinJoints` and `RigidSkinCopies` for the
+installed plan. Repeating preparation within a sufficient budget reuses it.
+
+```csharp
+using var model = await Model.LoadAsync("sd:/assets/villager.dndmodel");
+if (model.PrepareRigidSkin(64 * 1024) == 0)
+    throw new InvalidOperationException("Villager requires a rigid skin.");
+using var first = model.CreateInstance();
+using var second = model.CreateInstance();
+var poses = new ModelInstance[] { first, second };
+var transforms = new Transform[] { new Transform(), new Transform() };
+transforms[1].LocalPosition = new Vector3(2, 0, 0);
+first.Animator.Play("Walk");
+second.Animator.Play("Idle");
+var renderer = new Renderer(GraphicsDevice.Default, poses.Length);
+
+// Each application frame, using the active camera and elapsed seconds
+first.Update(deltaSeconds);
+second.Update(deltaSeconds);
+renderer.BeginFrame(camera);
+renderer.DrawRigidModels(poses, transforms, 0, poses.Length);
+renderer.EndFrame();
+```
+
+All meshes must be skinned with the same joint count, from 1 through 10.
+Each vertex needs one weight of exactly one and all remaining weights zero.
+The path accepts 32- or 80-byte DNDM v3 vertices, at most 65,536 vertices
+and 65,535 indices per mesh, standard materials, textures, UVs and tints.
+Lit meshes need unit or zero normals. Varying vertex colors require packed
+vertices and a white material color. Use uniform scale for accurate lighting.
+Animated material channels, authored MAT1 programs and full material
+replacement require the ordinary model path.
+
+`DrawModel` and `DrawModels` also accept prepared instances. `DrawRigidModels`
+uses the renderer's reserved mesh capacity, up to 128 instances and 4,096
+meshes per call. Callers may mix prepared models. Opaque meshes with matching
+geometry, tint and culling can share a primitive. The ten GX matrix slots hold
+up to `floor(10 / joints)` copies. A three-joint rig fits three copies,
+leaving one slot unused. Blended meshes retain
+global depth order and use single-copy lists. See [indexed model
+submission](indexed-rigid-models.md#shared-command-memory) for command costs.
 
 ## Transforms and lifetime
 
@@ -168,7 +216,7 @@ backing with `ReleaseAramBacking`; cold or transitioning backings cannot be
 released. They are not silently evicted by `AramAssetCache`. `IsResident`,
 `NativeBytes`, `PackageBytes` and `AramBytes` expose residency and budget charges
 (shared textures are charged to each model). `ModelInstance.NativeBytes` covers
-pose, palette and output storage. Metadata, transforms and playback/pose state
+pose, palette and output storage. Metadata, shared rigid commands, transforms and playback/pose state
 remain in MEM1 while cold; package bytes, last-owned textures, palettes and skin
 outputs are freed. Keeping a backing consumes both memories while resident,
 but avoids storage reads on the next prepare.
@@ -205,7 +253,7 @@ PBR shading or silently opt into normal/metallic/roughness approximation.
 `Renderer.DrawModels(objects, instanceScratch, worldScratch)` uses the active
 frame camera, submits all opaque meshes first, then sorts translucent submeshes
 across all objects by transformed mesh center. It validates the whole batch before
-submission, uses caller-managed scratch and 64 KiB of fixed native scratch, and
+submission, uses caller-managed scratch and 32 KiB of fixed native scratch, and
 accepts at most 128 objects / 4096 meshes. Equal depths retain input/mesh order.
 The older `DrawModelsBackToFront` helper only sorts whole objects by origin.
 Neither algorithm resolves intersections or sorts individual triangles.

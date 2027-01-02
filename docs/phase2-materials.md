@@ -69,8 +69,8 @@ handles, residency, matrices, normal transforms and skinned buffers before any
 submission or triangle accounting. All opaque/cutout meshes are drawn first,
 followed by one global stable far-to-near translucent submesh pass. Depth uses
 the active camera and transformed mesh center, including rigid node transforms.
-A heap sort uses 64 KiB of fixed native scratch; there is no per-frame allocation
-or persistent model mutation. Empty GameObjects submit nothing. Equal depths
+A heap sort uses 32 KiB of fixed native scratch. The renderer avoids per-frame
+allocation and persistent model mutation. Empty GameObjects submit nothing. Equal depths
 preserve object/mesh input order. Per-triangle ordering and intersecting/cyclic
 transparent surfaces remain outside this API.
 

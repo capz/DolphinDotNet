@@ -163,6 +163,7 @@ void dnd_model_release(DndModel *m) {
   dnd_model_free(m->package, &m->bytes);
   dnd_model_free(m->staged, &m->bytes);
   dnd_model_free(m->node, &m->bytes);
+  dnd_model_free(m->rigid, &m->bytes);
   dnd_model_free(m->mesh, &m->bytes);
   dnd_model_free(m->material, &m->bytes);
   dnd_model_free(m->texture, &m->bytes);
@@ -425,7 +426,7 @@ static bool validate(DndModel *m, unsigned char *package, bool restoring) {
       bool zero_normal=attributes[3]==0&&attributes[4]==0&&attributes[5]==0;
       /* snorm8 component rounding can change squared unit length by
        * up to 2*sqrt(3)/254 + 3/254^2. Keep the float tolerance strict. */
-      float tolerance = stride==24 ? .0137f : .0001f;
+      float tolerance = (stride==24 || stride==32) ? .0137f : .0001f;
       if(!zero_normal&&fabsf(normal_length-1)>tolerance)mesh->unit_normals=false;
       for(int c=0;c<4;c++){
         float color=dnd_mesh_color(mesh,p,c);
@@ -750,6 +751,8 @@ int dnd_model_tint(int token,int slot) {
   return 0;
 }
 
+#include "dnd_rigid_skin.inc"
+
 int dnd_model_stat(int token, int kind) {
   DndModel *m = dnd_model_find(token, false);
   if (!m)
@@ -773,6 +776,8 @@ int dnd_model_stat(int token, int kind) {
     return (int)m->meshes;
   case 8:
     return !m->residency_disabled && m->length>=160;
+  case 10: return m->rigid ? (int)m->rigid->joints : 0;
+  case 11: return m->rigid ? (int)m->rigid->copies : 0;
   case 9: {
     const unsigned char *p=model_tints(m);
     int mask=1;

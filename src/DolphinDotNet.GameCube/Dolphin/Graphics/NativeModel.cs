@@ -42,6 +42,8 @@ internal static class NativeModel
     internal static int ModelColor(int token,int material,int slot,float[]? values)=>throw Unsupported();
     internal static int ModelNodeMatrix(int token,int node,float[] matrix)=>throw Unsupported();
     internal static int ModelDraw(int token,float[] matrix)=>throw Unsupported();
+    internal static int ModelPrepareRigidSkin(int token,int commandBudgetBytes)=>throw Unsupported();
+    internal static int ModelDrawRigidModels(int[] tokens,float[][] matrices,int count)=>throw Unsupported();
     internal static int ModelDrawModels(int[] tokens,float[] matrices,int count)=>throw Unsupported();
     internal static int ModelDrawEffect(int token,float[] matrix,int effect)=>throw Unsupported();
     internal static int ModelDrawAnimated(int token,float[] world,float[] channels)=>throw Unsupported();

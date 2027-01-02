@@ -42,12 +42,16 @@ internal static class Program
         using(var model=Model.LoadAsync("sd:/animated.dndmodel").Result)
         using(var instance=model.CreateInstance())
         {
+            // A live instance keeps the ordinary CPU plan. Empty rigid submissions are legal.
+            if(model.PrepareRigidSkin(65536)!=0||model.RigidSkinJoints!=0||model.RigidSkinCopies!=0)return 13;
             if(model.Animations.Count!=5||!model.TryGetAnimation("Walk",out var clip)||clip.DurationSeconds!=1)return 8;
             instance.Animator.Play("Walk");instance.Update(.5f);
             var matrix=Identity();instance.GetNodeTransform(1,matrix);
             if(matrix[12]<.99f||matrix[12]>1.01f)return 9;
             var renderer=new Renderer();
-            renderer.BeginFrame(Identity(),Identity());renderer.DrawModel(instance,Identity());renderer.EndFrame();
+            renderer.BeginFrame(Identity(),Identity());
+            renderer.DrawRigidModels(new ModelInstance[0],new Transform[0],0,0);
+            renderer.DrawModel(instance,Identity());renderer.EndFrame();
             model.UnloadToAramAsync().Wait();
             if(model.IsResident||model.AramBytes==0)return 10;
             model.PrepareAsync().Wait();
