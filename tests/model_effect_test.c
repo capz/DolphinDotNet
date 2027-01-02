@@ -656,9 +656,8 @@ int main(void) {
  assert(dnd_draw_total_bytes()==0&&dnd_draw_live()==0);
  assert(indirect_resets>=restores);
  dnd_instances[0]=dnd_instances[1]=NULL;
- rigid_checks(camera,&texture,1,10,1024,false);
- rigid_checks(camera,&texture,5,2,1024,false);
- rigid_checks(camera,&texture,10,1,1024,false);
+ for(unsigned joints=1;joints<=10;joints++)
+   rigid_checks(camera,&texture,joints,10/joints,1024,false);
  rigid_checks(camera,&texture,5,1,96,false);
  rigid_checks(camera,&texture,5,1,1024,true);
  free(world);free(camera);

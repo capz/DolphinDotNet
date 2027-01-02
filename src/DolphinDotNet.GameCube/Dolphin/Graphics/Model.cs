@@ -41,7 +41,7 @@ public sealed class Model : IDisposable
     public int TintMask {get{CheckInstanceUse();return NativeModel.ModelStat(Token,9);}}
     /// <summary>Between frames before creating instances, opt into one joint per
     /// vertex and shared GX commands. The budget includes command allocation
-    /// overhead. Returns 1, 5 or 10 joints, or zero without changing the model.
+    /// overhead. Returns 1 through 10 joints, or zero without changing the model.
     /// Successful plans last for the model lifetime, including ARAM transitions.</summary>
     public int PrepareRigidSkin(int commandBudgetBytes)
     {

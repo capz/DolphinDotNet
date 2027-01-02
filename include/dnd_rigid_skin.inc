@@ -48,7 +48,7 @@ int dnd_model_prepare_rigid_skin(int token,int command_budget) {
     if(mesh->skin<0||!mesh->small_indices||mesh->indices>65535||
        (mesh->stride!=32&&mesh->stride!=80)||(!(mat->mode&2)&&!mesh->unit_normals))return 0;
     unsigned count=(unsigned)m->skin[mesh->skin].count;
-    if((count!=1&&count!=5&&count!=10)||(joints&&joints!=count))return 0;
+    if(!count||count>DND_MATRIX_SLOTS||(joints&&joints!=count))return 0;
     joints=count;
     copies=DND_MATRIX_SLOTS/joints;
     if(!mesh->uniform_color) {

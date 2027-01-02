@@ -52,7 +52,8 @@ static void rigid_checks(DndArray *camera,DndTexture *texture,unsigned joints,un
   assert(!dnd_model_instance_dispose(cpu));
   data[28]=128;data[29]=127;
   assert(!dnd_model_prepare_rigid_skin(model.token,budget));data[28]=255;data[29]=0;
-  skin.count=4;assert(!dnd_model_prepare_rigid_skin(model.token,budget));skin.count=(int)joints;
+  skin.count=0;assert(!dnd_model_prepare_rigid_skin(model.token,budget));
+  skin.count=11;assert(!dnd_model_prepare_rigid_skin(model.token,budget));skin.count=(int)joints;
   assert(!dnd_model_prepare_rigid_skin(model.token,95)&&!model.rigid&&!model.bytes);
   assert(dnd_model_prepare_rigid_skin(model.token,budget)==(int)joints);
   unsigned bytes=model.bytes;

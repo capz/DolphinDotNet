@@ -159,7 +159,7 @@ renderer.DrawRigidModels(poses, transforms, 0, poses.Length);
 renderer.EndFrame();
 ```
 
-All meshes must be skinned with the same joint count, either 1, 5 or 10.
+All meshes must be skinned with the same joint count, from 1 through 10.
 Each vertex needs one weight of exactly one and all remaining weights zero.
 The path accepts 32- or 80-byte DNDM v3 vertices, at most 65,536 vertices
 and 65,535 indices per mesh, standard materials, textures, UVs and tints.
@@ -172,7 +172,8 @@ replacement require the ordinary model path.
 uses the renderer's reserved mesh capacity, up to 128 instances and 4,096
 meshes per call. Callers may mix prepared models. Opaque meshes with matching
 geometry, tint and culling can share a primitive. The ten GX matrix slots hold
-10, 2 or 1 copies for 1, 5 or 10 joints respectively. Blended meshes retain
+up to `floor(10 / joints)` copies. A three-joint rig fits three copies,
+leaving one slot unused. Blended meshes retain
 global depth order and use single-copy lists. See [indexed model
 submission](indexed-rigid-models.md#shared-command-memory) for command costs.
 
