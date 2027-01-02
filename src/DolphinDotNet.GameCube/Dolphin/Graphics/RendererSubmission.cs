@@ -12,7 +12,7 @@ public sealed partial class Renderer
     {if(settings==null||camera==null)throw new ArgumentNullException();var snapshot=settings.Snapshot(camera.NearPlane,camera.FarPlane,camera.IsOrthographic);BeginFrame(camera);GraphicsDevice.Check(NativeGraphics.RenderScene(snapshot),"Invalid render settings.");}
     private void ApplyMaterial(Material material)
     {if(material.NativeOptions!=null||optionsActive){GraphicsDevice.Check(NativeGraphics.RenderMaterial(material.NativeOptions),"Invalid material sampling state.");optionsActive=material.NativeOptions!=null;}}
-    /// <summary>One native block within the reserved capacity, preserving order and indexed storage. No geometry merging or hardware instancing.</summary>
+    /// <summary>One native block within the reserved capacity, preserving order and indexed storage. Adjacent copies of a prepared mesh can share a GX matrix palette.</summary>
     public void DrawMeshes(Mesh[] meshes,Transform[] transforms,Material material,int offset,int count)
     {
         if(!active)throw new InvalidOperationException("Begin a 3D pass first.");

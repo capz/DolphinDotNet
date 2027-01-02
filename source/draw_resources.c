@@ -21,6 +21,7 @@ __attribute__((weak)) int dnd_platform_font_build(uint8_t *a,size_t b,int32_t *m
 __attribute__((weak)) void dnd_draw_backend_publish_texture(void){}
 __attribute__((weak)) void dnd_draw_backend_mesh_changed(void){}
 __attribute__((weak)) void dnd_draw_backend_2d_projection(float w,float h){dnd_draw_backend_2d((int)w,(int)h);}
+__attribute__((weak)) bool dnd_draw_backend_instances(const DndDrawVertex *v,const uint16_t *i,int n,uint32_t c,bool colors,const DndDrawTexture *t,const DndDrawMaterial *m,const DndMeshReplay *list){(void)v;(void)i;(void)n;(void)c;(void)colors;(void)t;(void)m;(void)list;return false;}
 __attribute__((weak)) bool dnd_draw_backend_mesh_passes(const DndDrawVertex *v,uint32_t c,const DndDrawTexture *t,const DndDrawMaterial *m,const float *w,const unsigned char *d,int b,int n,const unsigned char *p,const float *u,int k){(void)v;(void)c;(void)t;(void)m;(void)w;(void)d;(void)b;(void)n;(void)p;(void)u;(void)k;return false;}
 __attribute__((weak)) bool dnd_draw_backend_mesh_color_stream(const DndDrawVertex *v,const uint16_t *i,int n,const uint32_t *c,const DndDrawTexture *t,const DndDrawMaterial *m,const float *w){(void)v;(void)i;(void)n;(void)c;(void)t;(void)m;(void)w;return false;}
 __attribute__((weak)) bool dnd_draw_backend_mesh_colors(const DndDrawVertex *v,const uint16_t *i,int n,const DndDrawTexture *t,const DndDrawMaterial *m,const float *w){(void)v;(void)i;(void)n;(void)t;(void)m;(void)w;return false;}
@@ -43,7 +44,8 @@ typedef struct {
     float logical_width,logical_height;
     int effect;
     int levels;
-    bool sampler_set;
+    // Texture and mesh slots are disjoint. Keep the 512-slot table the same size.
+    union { bool sampler_set; unsigned char instance_layout; };
     int wrap_s,wrap_t,min_filter,mag_filter;
     float lod_bias;
     int width,height,format,linear,vertices,indices,dynamic,capacity,count,texture,blend;
@@ -487,7 +489,7 @@ static int mesh_submit(Resource *r,int tex,DndDrawTexture tx,DndDrawTexture extr
 int dnd_mesh_draw_passes(int token,DndArray *world,DndArray *colors,DndArray *uv,int passes,int tex,int secondary,uint32_t color,int flags,float cutoff,int effect) {
     dnd_performance_drawing_api();
     Resource *r=find(token,MESH);DndDrawTexture tx;float transform[16];
-    if(dnd_device_pass()!=1||!r||r->geometry||!r->commands||!r->uniform_color||!tex||secondary||flags<0||flags>255||(flags&224)||!isfinite(cutoff)||cutoff<0||cutoff>1||!texture(tex,&tx)||!matrix(world,transform)||passes<1||passes>256||!colors||colors->elements_are_references||colors->element_size!=4||colors->length<(unsigned)passes||!uv||uv->elements_are_references||uv->element_size!=4||uv->length<(unsigned)passes*6)return -1;
+    if(dnd_device_pass()!=1||!r||r->geometry||!r->commands||r->instance_layout||!r->uniform_color||!tex||secondary||flags<0||flags>255||(flags&224)||!isfinite(cutoff)||cutoff<0||cutoff>1||!texture(tex,&tx)||!matrix(world,transform)||passes<1||passes>256||!colors||colors->elements_are_references||colors->element_size!=4||colors->length<(unsigned)passes||!uv||uv->elements_are_references||uv->element_size!=4||uv->length<(unsigned)passes*6)return -1;
     const float *values=(const float*)uv->data;
     for(int i=0;i<passes*6;i++)if(!isfinite(values[i]))return -1;
     Resource *fx=effect?find(effect,EFFECT):NULL;
@@ -872,7 +874,21 @@ int dnd_mesh_draw_many(DndArray *a,DndArray *w,int count,int tex,int secondary,u
         float determinant=m[0]*(m[5]*m[10]-m[9]*m[6])-m[4]*(m[1]*m[10]-m[9]*m[2])+m[8]*(m[1]*m[6]-m[5]*m[2]);
         if((flags&224)&&(!isfinite(determinant)||determinant==0))return -1;
     }
-    for(int i=0;i<count;i++)mesh_submit(find(ids[i],MESH),tex,tx,extra,secondary,(const float*)world[i]->data,color,flags,cutoff,fx?(DndDrawEffect*)fx->data:NULL);
+    DndDrawMaterial material={color,flags,cutoff,fx?(DndDrawEffect*)fx->data:NULL,secondary?&extra:NULL};
+    for(int i=0;i<count;){
+        Resource *r=find(ids[i],MESH);
+        int copies=0;
+        if(r->instance_layout && !(flags&~4) && (r->uniform_color||color==0xffffffffu)){
+            int sets=secondary?2:tex?1:0;
+            if(r->instance_layout==instance_layout(r,sets))
+                copies=submit_instances(r,ids+i,world+i,count-i,tex?&tx:NULL,&material);
+        }
+        if(!copies){
+            mesh_submit(r,tex,tx,extra,secondary,(const float*)world[i]->data,color,flags,cutoff,material.effect);
+            copies=1;
+        }
+        i+=copies;
+    }
     return 0;
 }
 

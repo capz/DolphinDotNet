@@ -17,6 +17,16 @@ public class Mesh : IDisposable
     /// <summary>Copy only the used prefix into independent native geometry.</summary>
     public static Mesh Create(VertexPositionColorTexture[] vertices,int vertexCount,ushort[]? indices,int indexCount)
         => new Mesh(NativeGraphics.MeshCreateTextureRange(vertices,vertexCount,indices,indexCount,1,0));
+    /// <summary>Prepare reusable GX commands outside a frame. DrawMeshes can replay one
+    /// copy or groups of ten when the aligned lists fit the byte budget. Topology is
+    /// immutable even for DynamicMesh. Incompatible materials use ordinary draws.
+    /// Returns the prepared group size (0, 1 or 10). Storage belongs to this mesh.</summary>
+    public int PrepareInstances(int textureSets,int commandBudgetBytes)
+    {
+        Check();
+        if(textureSets<0||textureSets>2||commandBudgetBytes<0)throw new ArgumentOutOfRangeException();
+        return NativeGraphics.MeshPrepareInstances(Token,textureSets,commandBudgetBytes);
+    }
     internal void Check(){if(disposed)throw new ObjectDisposedException("Mesh");}
     public void Dispose(){if(disposed)return;GraphicsDevice.Check(NativeGraphics.DrawRelease(Token),"Cannot dispose mesh during a raw stream.");disposed=true;}
 }

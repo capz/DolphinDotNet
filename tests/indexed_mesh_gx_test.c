@@ -1,7 +1,19 @@
 #include "dnd_draw.h"
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+typedef float Mtx[3][4];
+static float view_matrix[16],positions_x[10];
+static int loaded;
+enum {GX_VA_PTNMTXIDX=0,GX_DIRECT=20};
+static void multiply(float *mv,const float *view,const float *world){
+ assert(view==view_matrix);memcpy(mv,world,64);mv[12]+=view[12];
+}
+static void GX_LoadPosMtxImm(Mtx m,int index){
+ assert(index>=3&&index<=27&&index%3==0);
+ positions_x[index/3]=m[0][3];loaded++;
+}
 typedef unsigned char u8;
 typedef unsigned short u16;
 typedef struct {u8 r,g,b,a;} GXColor;
@@ -90,5 +102,20 @@ int main(void) {
  assert(recorded_draws==old_draws+2&&recorded_binds==old_binds+1&&style_options_active&&memcmp(saved,style_options,sizeof saved)==0);
  state_valid=false;assert(dnd_draw_backend_mesh_passes(vertices,0xffffffff,&texture,&material,world,commands,32,3,passes,uv,2));
  assert(list_calls==2&&memcmp(saved,style_options,sizeof saved)==0);
+ state_valid=true;list_calls=0;
+ DndArray *worlds[10];view_matrix[12]=12;
+ for(int i=0;i<10;i++){
+    worlds[i]=calloc(1,sizeof(DndArray)+64);assert(worlds[i]);
+    ((float*)worlds[i]->data)[12]=(float)i;
+ }
+ DndMeshReplay replay={commands,32,10,worlds};
+ int old_positions=positions;
+ assert(dnd_draw_backend_instances(vertices,indices,3,0,true,&texture,&material,&replay));
+ assert(descriptors[GX_VA_PTNMTXIDX]==GX_DIRECT&&loaded==9&&list_calls==1&&positions==old_positions);
+ for(int i=1;i<10;i++)assert(positions_x[i]==12+i);
+ replay.copies=1;
+ assert(dnd_draw_backend_instances(vertices,indices,3,0,true,&texture,&material,&replay));
+ assert(!descriptors[GX_VA_PTNMTXIDX]&&loaded==9&&list_calls==2);
+ for(int i=0;i<10;i++)free(worlds[i]);
  puts("GX indexed meshes: descriptors, register tint/alpha, UV arrays, index order, cache invalidation, fallbacks and triangle splitting passed.");
 }

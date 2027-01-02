@@ -10,7 +10,8 @@ void dnd_draw_backend_mesh_changed(void){vertex_cache_dirty=true;}
  * expanded staging copy or additional persistent geometry allocation. */
 static bool indexed_mesh(const DndDrawVertex *vertices,const uint16_t *indices,int count,
                            uint32_t uniform_color,const DndDrawTexture *texture,
-                           const DndDrawMaterial *material,const float *world,bool vertex_colors,const uint32_t *colors) {
+                           const DndDrawMaterial *material,const float *world,bool vertex_colors,const uint32_t *colors,
+                           const DndMeshReplay *replay) {
 #if !defined(DND_INDEXED_MESHES) || DND_INDEXED_MESHES
     if((material->flags&224)||(vertex_colors&&material->color!=0xffffffffu))return false; /* Normal-based generated UVs retain the expanded path; screen projection uses indexed positions. */
     DndVertexState state;
@@ -31,7 +32,21 @@ static bool indexed_mesh(const DndDrawVertex *vertices,const uint16_t *indices,i
         GX_SetVtxDesc(GX_VA_TEX1,GX_INDEX16);
         GX_SetArray(GX_VA_TEX1,(void*)&vertices[0].u,sizeof(DndDrawVertex));
     }
-    for(int start=0;start<count;) {
+    if(replay){
+        // draw_state installed view * world[0] in GX_PNMTX0. A matrix
+        // index is the first byte of every corner in a palette list.
+        if(replay->copies>1){
+            GX_SetVtxDesc(GX_VA_PTNMTXIDX,GX_DIRECT);
+            for(int i=1;i<replay->copies;i++){
+                float mv[16];Mtx m;
+                multiply(mv,view_matrix,(const float*)replay->worlds[i]->data);
+                for(int r=0;r<3;r++)for(int c=0;c<4;c++)m[r][c]=mv[c*4+r];
+                GX_LoadPosMtxImm(m,3*i);
+            }
+        }
+        GX_CallDispList((void*)replay->commands,(uint32_t)replay->bytes);
+        dnd_performance_add_draw(state.bindings);
+    }else for(int start=0;start<count;) {
         int n=count-start;if(n>65535)n=65535; /* Preserve whole triangles. */
         GX_Begin(GX_TRIANGLES,GX_VTXFMT0,(u16)n);
         dnd_performance_add_draw(start==0?state.bindings:0);
@@ -48,18 +63,24 @@ static bool indexed_mesh(const DndDrawVertex *vertices,const uint16_t *indices,i
      * cached console explicitly restore descriptors when switching layouts. */
     indexed_layout=true;return true;
 #else
-    (void)colors;(void)vertex_colors;(void)vertices;(void)indices;(void)count;(void)uniform_color;(void)texture;(void)material;(void)world;
+    (void)replay;(void)colors;(void)vertex_colors;(void)vertices;(void)indices;(void)count;(void)uniform_color;(void)texture;(void)material;(void)world;
     return false;
 #endif
 }
 
 bool dnd_draw_backend_mesh(const DndDrawVertex *v,const uint16_t *i,int n,uint32_t c,const DndDrawTexture *t,const DndDrawMaterial *m,const float *w)
-{return indexed_mesh(v,i,n,c,t,m,w,false,NULL);}
+{return indexed_mesh(v,i,n,c,t,m,w,false,NULL,NULL);}
 bool dnd_draw_backend_mesh_colors(const DndDrawVertex *v,const uint16_t *i,int n,const DndDrawTexture *t,const DndDrawMaterial *m,const float *w)
-{return indexed_mesh(v,i,n,0xffffffffu,t,m,w,true,NULL);}
+{return indexed_mesh(v,i,n,0xffffffffu,t,m,w,true,NULL,NULL);}
 
 bool dnd_draw_backend_mesh_color_stream(const DndDrawVertex *v,const uint16_t *i,int n,const uint32_t *c,const DndDrawTexture *t,const DndDrawMaterial *m,const float *w)
-{return indexed_mesh(v,i,n,0xffffffffu,t,m,w,true,c);}
+{return indexed_mesh(v,i,n,0xffffffffu,t,m,w,true,c,NULL);}
+
+bool dnd_draw_backend_instances(const DndDrawVertex *v,const uint16_t *i,int n,uint32_t c,bool vertex_colors,
+                                 const DndDrawTexture *t,const DndDrawMaterial *m,const DndMeshReplay *replay) {
+    return indexed_mesh(v,i,n,vertex_colors?0xffffffffu:c,t,m,(const float*)replay->worlds[0]->data,
+                        vertex_colors,NULL,replay);
+}
 
 /* Native ordered variants: load shared geometry/material once, replay the
  * immutable POS/TEX index list, updating only primary UV and register color.
