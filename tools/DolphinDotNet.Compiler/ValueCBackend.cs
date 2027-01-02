@@ -4,28 +4,46 @@ namespace DolphinDotNet.Compiler;
 internal static class ValueCBackend
 {
     public static string EmitProgram(IReadOnlyList<ValueIrMethod> methods,MethodKey entry,CompilationModel model,DependencyGraph graph,
-        IReadOnlyDictionary<MethodKey, IReadOnlyDictionary<int, ManagedSourceLocation>>? sourceLocations = null, bool telemetry=true)
+        IReadOnlyDictionary<MethodKey, IReadOnlyDictionary<int, ManagedSourceLocation>>? sourceLocations = null, bool telemetry=true,
+        RelModulePlan? modules=null, string? bundleDirectory=null)
     {
-        var b=new StringBuilder();b.AppendLine("#include <stdint.h>\n#include <math.h>\n#include <string.h>\n#include \"dnd_numeric.h\"\n#include \"dnd_managed.h\"\n#include \"dnd_console.h\"\n#include \"dnd_performance.h\"\n#include \"dnd_input.h\"\n#include \"dnd_graphics.h\"\n#include \"dnd_draw.h\"\n#include \"dnd_gx_raw.h\"\n#include \"dnd_storage.h\"\n#include \"dnd_text.h\"\n#include \"dnd_aram.h\"\n#include \"dnd_audio.h\"\n#include \"dnd_platform_player.h\"\n#include \"dnd_model.h\"\nstatic DndManagedHeap *dnd_value_heap;");
+        var b=new StringBuilder();b.AppendLine("#include <stdint.h>\n#include <math.h>\n#include <string.h>\n#include \"dnd_numeric.h\"\n#include \"dnd_managed.h\"\n#include \"dnd_console.h\"\n#include \"dnd_performance.h\"\n#include \"dnd_input.h\"\n#include \"dnd_graphics.h\"\n#include \"dnd_draw.h\"\n#include \"dnd_gx_raw.h\"\n#include \"dnd_storage.h\"\n#include \"dnd_text.h\"\n#include \"dnd_aram.h\"\n#include \"dnd_audio.h\"\n#include \"dnd_platform_player.h\"\n#include \"dnd_model.h\"");
         b.AppendLine("static inline float dnd_read_float(const void *p) {float v;memcpy(&v,p,4);return v;}\nstatic inline double dnd_read_double(const void *p) {double v;memcpy(&v,p,8);return v;}\nstatic inline uint64_t dnd_float_bits(double v,bool single) {if(single){float f=(float)v;uint32_t bits;memcpy(&bits,&f,4);return bits;}uint64_t bits;memcpy(&bits,&v,8);return bits;}\nstatic inline double dnd_float_value(uint64_t bits,bool single) {if(single){uint32_t b=(uint32_t)bits;return dnd_read_float(&b);}return dnd_read_double(&bits);}");
         b.AppendLine("static inline intptr_t dnd_read_pointer(const void *p) {intptr_t v;memcpy(&v,p,sizeof(v));return v;}\nstatic inline uint16_t dnd_read_u16(const void *p) {uint16_t v;memcpy(&v,p,2);return v;}\nstatic inline int32_t dnd_read_i32(const void *p) { int32_t v; memcpy(&v,p,sizeof(v)); return v; }\nstatic inline int64_t dnd_read_i64(const void *p) { int64_t v; memcpy(&v,p,sizeof(v)); return v; }");
         b.AppendLine("#include \"dnd_system_firmware.h\"");
         b.AppendLine("#include \"dnd_network.h\"\n#include \"dnd_platform_entropy.h\"\n#include \"dnd_async.h\"\n#include \"dnd_timing.h\"\n#include \"dnd_dol.h\"\n#include \"dnd_launch.h\"");
+        // Translation units share the managed state owned by the DOL. Only
+        // declarations and inline helpers are copied into the module header.
+        var declarations = modules == null ? null : new StringBuilder(b.ToString());
+        var linkage = modules == null ? "static " : "";
+        b.AppendLine($"{linkage}DndManagedHeap *dnd_value_heap;");
+        if (modules != null) b.AppendLine("#include \"dnd_rel.h\"");
+        declarations?.AppendLine("extern DndManagedHeap *dnd_value_heap;");
+
+        void Declare(string signature)
+        {
+            b.AppendLine(signature + ";");
+            declarations?.AppendLine(signature + ";");
+        }
+
         var schedulerPump=methods.SingleOrDefault(m=>m.Key.TypeName=="Dolphin.Threading.Tasks.Scheduler"&&m.Key.Name=="PumpContext");
         var automaticAsync=schedulerPump is not null;
         if(automaticAsync)
-            b.AppendLine("""
+        {
+            declarations?.AppendLine("void dnd_application_poll(void);");
+            b.AppendLine($$"""
                 /* One application safepoint per eligible block, even with LTO. */
                 #if defined(__GNUC__) && !defined(__clang__) && __GNUC__ >= 9
                 __attribute__((noipa,unused))
                 #elif defined(__GNUC__)
                 __attribute__((noinline,unused))
                 #endif
-                static void dnd_application_poll(void) {
+                {{linkage}}void dnd_application_poll(void) {
                     dnd_gc_poll();
                     dnd_async_poll();
                 }
                 """);
+        }
         var usesGraphics=methods.Any(m=>m.Key.TypeName.StartsWith("Dolphin.Graphics.",StringComparison.Ordinal));
         var usesInput=methods.SelectMany(m=>m.Blocks).SelectMany(block=>block.Instructions)
             .Any(i=>i is ValueIrReadButtonsDown || i is ValueIrNativeStorage n && n.Operation.StartsWith("Input",StringComparison.Ordinal));
@@ -34,15 +52,22 @@ internal static class ValueCBackend
         foreach(var literal in stringLiterals)
         {
             var id=stringIds[literal];var units=literal.Select(ch=>$"0x{(int)ch:x4}u").Concat(new[]{"0u"});
-            b.AppendLine($"static const struct {{ DndObject object; uint32_t length; uint16_t chars[{literal.Length+1}]; }} dnd_string_literal_{id} = {{ {{ &DND_TYPE_STRING, 0 }}, {literal.Length}u, {{ {string.Join(", ",units)} }} }};");
+            var declaration = $"const struct {{ DndObject object; uint32_t length; uint16_t chars[{literal.Length+1}]; }} dnd_string_literal_{id}";
+            declarations?.AppendLine($"extern {declaration};");
+            b.AppendLine($"{linkage}{declaration} = {{ {{ &DND_TYPE_STRING, 0 }}, {literal.Length}u, {{ {string.Join(", ",units)} }} }};");
         }
         var compiledKeys=methods.Select(m=>m.Key).ToHashSet();
         var virtualMethods=methods.Where(m=>model.Methods.TryGetValue(m.Key,out var mm)&&mm.IsVirtual).ToArray();
         var functionTargets=methods.SelectMany(m=>m.Blocks).SelectMany(b=>b.Instructions).OfType<ValueIrLoadFunction>().Select(x=>x.Target).ToHashSet();
         var wrapperMethods=methods.Where(m=>model.Methods.TryGetValue(m.Key,out var mm)&& (mm.IsVirtual||functionTargets.Contains(m.Key)||m.Key.TypeName=="Dolphin.IO.FrameworkDisposal")).ToArray();
-        foreach(var method in wrapperMethods)b.AppendLine($"static intptr_t {WrapperSymbol(method.Key)}(intptr_t *args);");
+        foreach (var method in wrapperMethods)
+        {
+            var signature = $"intptr_t {WrapperSymbol(method.Key)}(intptr_t *args);";
+            b.AppendLine(linkage + signature);
+            declarations?.AppendLine(signature);
+        }
         var interfaceTypes=graph.Types.Where(t=>model.Types.TryGetValue(t,out var tm)&&tm.IsInterface).OrderBy(x=>x).ToArray();
-        foreach(var iface in graph.Types.Where(model.Types.ContainsKey).OrderBy(x=>x))b.AppendLine($"extern const DndType dnd_type_{Id(iface)};");
+        foreach(var iface in graph.Types.Where(model.Types.ContainsKey).OrderBy(x=>x))Declare($"extern const DndType dnd_type_{Id(iface)}");
         foreach(var tn in graph.Types.OrderBy(x=>x))
         {
             var slots=VirtualSlots(tn,model,compiledKeys);
@@ -78,37 +103,52 @@ internal static class ValueCBackend
                 "System.Single"=>"float", "System.Double"=>"double",
                 "System.Int64" or "System.UInt64"=>"int64_t", _=>"intptr_t"
             };
-            b.AppendLine(field.StorageSize>0?$"static _Alignas(8) uint8_t {StaticSymbol(field)}[{field.StorageSize}] __attribute__((unused));":$"static {storageType} {StaticSymbol(field)} __attribute__((unused));");
+            var declaration = field.StorageSize > 0
+                ? $"_Alignas(8) uint8_t {StaticSymbol(field)}[{field.StorageSize}]"
+                : $"{storageType} {StaticSymbol(field)}";
+            b.AppendLine($"{linkage}{declaration} __attribute__((unused));");
+            declarations?.AppendLine($"extern {declaration};");
         }
         var initializedTypes=graph.Types.Where(t=>TypeInitializer(t,model) is not null).OrderBy(t=>t).ToArray();
-        foreach(var type in initializedTypes){b.AppendLine($"static uint8_t dnd_cctor_state_{Id(type)};");b.AppendLine($"static void {EnsureSymbol(type)}(void);");}
-        foreach(var m in methods)b.AppendLine($"{ReturnCType(m,model)} {Symbol(m.Key)}({Parameters(m,model)});");
-        b.AppendLine(ComparisonBindings.EmitHelpers(methods,model,graph));
-        b.AppendLine(StringBindings.EmitHelpers(methods,model,graph));
+        foreach (var type in initializedTypes)
+        {
+            b.AppendLine($"static uint8_t dnd_cctor_state_{Id(type)};");
+            b.AppendLine($"{linkage}void {EnsureSymbol(type)}(void);");
+            declarations?.AppendLine($"void {EnsureSymbol(type)}(void);");
+        }
+        foreach (var m in methods) Declare($"{ReturnCType(m,model)} {Symbol(m.Key)}({Parameters(m,model)})");
+        var helpers = ComparisonBindings.EmitHelpers(methods,model,graph) + "\n" + StringBindings.EmitHelpers(methods,model,graph);
+        b.AppendLine(helpers);
+        declarations?.AppendLine(helpers);
         var boundedLeaves=BoundedLeafAnalysis.Analyze(methods,model);
-        foreach(var m in methods)
-            b.AppendLine(Emit(m,model,Symbol(m.Key),false,stringIds,automaticAsync,
-                sourceLocations is not null ? sourceLocations[m.Key] : null,boundedLeaves.Contains(m.Key),telemetry));
+        foreach (var m in methods)
+        {
+            var output = modules?.Body(m.Key) ?? b;
+            output.AppendLine(Emit(m,model,Symbol(m.Key),false,stringIds,automaticAsync,
+                sourceLocations is not null ? sourceLocations[m.Key] : null,boundedLeaves.Contains(m.Key),telemetry,
+                modules?.Gate(m.Key)));
+        }
+        modules?.Write(bundleDirectory!, declarations!);
         foreach(var type in initializedTypes)
         {
             var cctor=TypeInitializer(type,model)!;
             if(automaticAsync)
-                b.AppendLine($"static void {EnsureSymbol(type)}(void) {{ if(dnd_cctor_state_{Id(type)}==2) return; if(dnd_cctor_state_{Id(type)}==1) return; dnd_cctor_state_{Id(type)}=1; dnd_async_enter_critical(); DndEhFrame guard; dnd_eh_push(&guard); if(setjmp(guard.environment)==0) {{ (void){Symbol(cctor.Key)}(); dnd_cctor_state_{Id(type)}=2; }} dnd_eh_pop(&guard); dnd_async_leave_critical(); if(dnd_exception_pending()) dnd_exception_rethrow(); }}");
+                b.AppendLine($"{linkage}void {EnsureSymbol(type)}(void) {{ if(dnd_cctor_state_{Id(type)}==2) return; if(dnd_cctor_state_{Id(type)}==1) return; dnd_cctor_state_{Id(type)}=1; dnd_async_enter_critical(); DndEhFrame guard; dnd_eh_push(&guard); if(setjmp(guard.environment)==0) {{ (void){Symbol(cctor.Key)}(); dnd_cctor_state_{Id(type)}=2; }} dnd_eh_pop(&guard); dnd_async_leave_critical(); if(dnd_exception_pending()) dnd_exception_rethrow(); }}");
             else
-                b.AppendLine($"static void {EnsureSymbol(type)}(void) {{ if(dnd_cctor_state_{Id(type)}==2) return; if(dnd_cctor_state_{Id(type)}==1) return; dnd_cctor_state_{Id(type)}=1; (void){Symbol(cctor.Key)}(); dnd_cctor_state_{Id(type)}=2; }}");
+                b.AppendLine($"{linkage}void {EnsureSymbol(type)}(void) {{ if(dnd_cctor_state_{Id(type)}==2) return; if(dnd_cctor_state_{Id(type)}==1) return; dnd_cctor_state_{Id(type)}=1; (void){Symbol(cctor.Key)}(); dnd_cctor_state_{Id(type)}=2; }}");
         }
         foreach(var m in wrapperMethods)
         {
             var n=m.ParameterCount+(m.HasThis?1:0);
             var abi=model.Methods[m.Key].Abi;
             var wideReturn=abi?.Return is CilStackKind.I8 or CilStackKind.Float;
-            b.Append($"static intptr_t {WrapperSymbol(m.Key)}(intptr_t *args) {{ (void)args; ");
+            b.Append($"{linkage}intptr_t {WrapperSymbol(m.Key)}(intptr_t *args) {{ (void)args; ");
             b.Append(wideReturn?$"*({(abi?.Return==CilStackKind.Float?"double":"int64_t")}*)args[{n}] = ":m.ReturnsValue?"return ":"(void)");
             b.Append($"{Symbol(m.Key)}({string.Join(", ",Enumerable.Range(0,n).Select(i=>i==0&&m.HasThis&&model.Types[m.Key.TypeName].IsValueType?"(args[0]+sizeof(DndObject))":i>=(m.HasThis?1:0)&&abi?.Parameters[i-(m.HasThis?1:0)] is CilStackKind.I8 or CilStackKind.Float?$"*({(abi.Parameters[i-(m.HasThis?1:0)]==CilStackKind.Float?"double":"int64_t")}*)args[{i}]":$"args[{i}]").Concat(ReturnSize(m.Key,model)>0?new[]{$"args[{n}]"}:Array.Empty<string>()))});");
             if(!m.ReturnsValue||wideReturn)b.Append(" return 0;");
             b.AppendLine(" }");
         }
-        foreach(var group in methods.GroupBy(m=>(m.Key.TypeName,m.Key.Name)).Where(g=>g.Count()==1)){var m=group.Single();var alias=LegacySymbol(m.Key);if(alias==Symbol(m.Key))continue;b.Append($"{ReturnCType(m,model)} {alias}({Parameters(m,model)}) {{ return {Symbol(m.Key)}(");b.Append(string.Join(", ",Enumerable.Range(0,m.ParameterCount+(m.HasThis?1:0)).Select(i=>$"a{i}").Concat(ReturnSize(m.Key,model)>0?new[]{"dnd_ret"}:Array.Empty<string>())));b.AppendLine("); }");}
+        foreach(var group in methods.Where(m => modules?.Body(m.Key) == null).GroupBy(m=>(m.Key.TypeName,m.Key.Name)).Where(g=>g.Count()==1)){var m=group.Single();var alias=LegacySymbol(m.Key);if(alias==Symbol(m.Key))continue;b.Append($"{ReturnCType(m,model)} {alias}({Parameters(m,model)}) {{ return {Symbol(m.Key)}(");b.Append(string.Join(", ",Enumerable.Range(0,m.ParameterCount+(m.HasThis?1:0)).Select(i=>$"a{i}").Concat(ReturnSize(m.Key,model)>0?new[]{"dnd_ret"}:Array.Empty<string>())));b.AppendLine("); }");}
         var timingPump=methods.SingleOrDefault(m=>m.Key.TypeName=="Dolphin.Timing.TimingRuntime"&&m.Key.Name=="Pump");
         var timingStop=methods.SingleOrDefault(m=>m.Key.TypeName=="Dolphin.Timing.TimingRuntime"&&m.Key.Name=="Stop");
         if(automaticAsync)
@@ -158,7 +198,8 @@ internal static class ValueCBackend
     }
 
     public static string Emit(ValueIrMethod method,CompilationModel model,string functionName="dnd_value_ir_test",bool includeHeader=true,IReadOnlyDictionary<string,int>? stringIds=null,bool automaticAsync=false,
-        IReadOnlyDictionary<int, ManagedSourceLocation>? sourceLocations=null,bool? omitSafepoints=null,bool telemetry=true)
+        IReadOnlyDictionary<int, ManagedSourceLocation>? sourceLocations=null,bool? omitSafepoints=null,bool telemetry=true,
+        RelModulePlan.Export? gate=null)
     {
         var b=new StringBuilder();
         var values=Collect(method).GroupBy(v=>v.Id).Select(g=>g.First()).OrderBy(v=>v.Id).ToArray();
@@ -416,7 +457,19 @@ internal static class ValueCBackend
                             EmitDispatch(b,x.Arguments,x.Result,resolution,returnSize>0&&x.Result is {} output?$"(intptr_t)ret_{output.Id}":null);
                             if(x.ArrayFallback is not null)b.AppendLine("  }");
                         }
-                        else b.AppendLine(x.Result is { } r?$"  v{r.Id} = {Symbol(x.Target)}({args});":$"  (void){Symbol(x.Target)}({args});");
+                        else
+                        {
+                            var target = Symbol(x.Target);
+                            if (gate != null && x.Target == gate.Method)
+                            {
+                                // The generated managed finally releases this exact gate
+                                // on a normal return and on a managed exception alike.
+                                var types = x.Arguments.Count == 0 ? "void" :
+                                    string.Join(", ", Enumerable.Repeat("intptr_t", x.Arguments.Count));
+                                target = $"((intptr_t (*)({types}))dnd_rel_active_export(\"{gate.Module}\", {gate.Ordinal}))";
+                            }
+                            b.AppendLine(x.Result is { } r?$"  v{r.Id} = {target}({args});":$"  (void){target}({args});");
+                        }
                         break;
                     }
                     case ValueIrValueConstructor x:b.AppendLine($"  v{x.Result.Id}=(intptr_t)value_{x.Result.Id}; (void){Symbol(x.Constructor)}({string.Join(", ",new[]{$"v{x.Result.Id}"}.Concat(x.Arguments.Select(a=>$"v{a.Id}")))});");break;

@@ -27,7 +27,7 @@ def main():
     output.mkdir(parents=True, exist_ok=True)
     debugger = prepare()
     run('dotnet', 'restore', str(debugger / 'tools/DolphinDotNet.DebugAdapter'))
-    for tool in ('Compiler', 'Build', 'Effects'):
+    for tool in ('Compiler', 'Build', 'Effects', 'ModuleGenerator'):
         run('dotnet', 'restore', f'tools/DolphinDotNet.{tool}')
     for project in ('src/DolphinDotNet.Core', 'src/DolphinDotNet.GameCube', 'sdk/DolphinDotNet.Sdk'):
         run('dotnet', 'pack', project, '-c', 'Release', '-o', str(output), f'-p:Version={args.version}')

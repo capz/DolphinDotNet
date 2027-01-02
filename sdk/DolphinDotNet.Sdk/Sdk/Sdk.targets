@@ -89,6 +89,15 @@ public sealed class DndRunTool : Microsoft.Build.Utilities.Task, ICancelableTask
     <RunArguments Condition="'$(Configuration)' == 'Debug' and '$(DndDebugSymbols)' == 'true'">$(RunArguments) --gdb-port 2166</RunArguments>
     <RunWorkingDirectory>$(TargetDir)</RunWorkingDirectory>
   </PropertyGroup>
+  <!-- The generated C# API is needed by IntelliSense and managed-only builds,
+       before the native build driver can inspect the compiled assembly. -->
+  <ItemGroup>
+    <Analyzer Include="$(_DndPackageRoot)tools/analyzers/DolphinDotNet.ModuleGenerator.dll"
+              Condition="'$(_DndPackaged)' == 'true'" />
+    <ProjectReference Include="$(_DndRoot)/tools/DolphinDotNet.ModuleGenerator/DolphinDotNet.ModuleGenerator.csproj"
+                      Condition="'$(_DndPackaged)' != 'true'"
+                      OutputItemType="Analyzer" ReferenceOutputAssembly="false" PrivateAssets="all" />
+  </ItemGroup>
   <ItemGroup Condition="'@(DndEffect)' != ''">
     <Compile Remove="@(DndEffect->'%(GeneratedSource)')" />
     <Compile Include="@(DndEffect->'%(GeneratedSource)')" />
@@ -133,7 +142,35 @@ public sealed class DndRunTool : Microsoft.Build.Utilities.Task, ICancelableTask
     </ItemGroup>
     <Copy SourceFiles="@(_DndLauncher)" DestinationFolder="$(TargetDir)" />
   </Target>
+  <!-- Only the build driver's manifest owns files under modules/. A rebuild
+       may clean and compile in one MSBuild invocation, so read the pre-clean
+       manifest independently of the fresh one used for build and publish. -->
+  <Target Name="TrackDndModules" AfterTargets="BuildDol"
+          Condition="'$(DndBuildNative)' == 'true' and '$(DesignTimeBuild)' != 'true' and Exists('$(TargetDir)$(AssemblyName).dnd-rel-files')">
+    <ReadLinesFromFile File="$(TargetDir)$(AssemblyName).dnd-rel-files">
+      <Output TaskParameter="Lines" ItemName="_DndModuleStem" />
+    </ReadLinesFromFile>
+    <Error Condition="!$([System.Text.RegularExpressions.Regex]::IsMatch('%(_DndModuleStem.Identity)', '^[a-z0-9_-]+$'))"
+           Text="Invalid generated module file list for $(AssemblyName)." />
+    <ItemGroup>
+      <_DndModuleFile Include="@(_DndModuleStem->'$(TargetDir)modules/%(Identity).rel')" />
+      <FileWrites Include="$(TargetDir)$(AssemblyName).dnd-rel-files;@(_DndModuleFile)" />
+    </ItemGroup>
+  </Target>
+  <Target Name="PublishDndModules" AfterTargets="ComputeFilesToPublish" DependsOnTargets="TrackDndModules"
+          Condition="'$(DndBuildNative)' == 'true' and '$(DesignTimeBuild)' != 'true' and Exists('$(TargetDir)$(AssemblyName).dnd-rel-files')">
+    <ItemGroup>
+      <ResolvedFileToPublish Include="$(TargetDir)$(AssemblyName).dol" RelativePath="$(AssemblyName).dol" CopyToPublishDirectory="Always" />
+      <ResolvedFileToPublish Include="@(_DndModuleFile)" RelativePath="modules/%(_DndModuleFile.Filename).rel" CopyToPublishDirectory="Always" />
+    </ItemGroup>
+  </Target>
   <Target Name="CleanDol" AfterTargets="Clean" Condition="'$(DesignTimeBuild)' != 'true'">
+    <ReadLinesFromFile File="$(TargetDir)$(AssemblyName).dnd-rel-files" Condition="Exists('$(TargetDir)$(AssemblyName).dnd-rel-files')">
+      <Output TaskParameter="Lines" ItemName="_DndCleanModuleStem" />
+    </ReadLinesFromFile>
+    <Error Condition="'@(_DndCleanModuleStem)' != '' and !$([System.Text.RegularExpressions.Regex]::IsMatch('%(_DndCleanModuleStem.Identity)', '^[a-z0-9_-]+$'))"
+           Text="Invalid generated module file list for $(AssemblyName)." />
+    <Delete Files="@(_DndCleanModuleStem->'$(TargetDir)modules/%(Identity).rel');$(TargetDir)$(AssemblyName).dnd-rel-files" />
     <RemoveDir Directories="$(IntermediateOutputPath)native" />
     <Delete Files="$(TargetDir)$(AssemblyName).apploader.img;$(TargetDir)$(AssemblyName).dol;$(TargetDir)$(AssemblyName).elf;$(TargetDir)$(AssemblyName).dnd-debug.json;$(TargetDir)$(AssemblyName).dnd-addresses.json;$(TargetDir)$(AssemblyName).dnd-report.txt;$(TargetDir)dolphin-run.json;$(TargetDir)DolphinDotNet.Build.dll;$(TargetDir)DolphinDotNet.Build.deps.json;$(TargetDir)DolphinDotNet.Build.runtimeconfig.json" />
   </Target>

@@ -42,11 +42,33 @@ if(!normalMake.Contains("DND_LTO ?= 1",StringComparison.Ordinal))
     throw new Exception("GameCube release optimization is not enabled.");
 foreach (var unused in new[] { "source/verified_copy.c", "source/aram.c", "source/storage.c", "source/network.c",
     "source/model_ufbx.c", "source/audio.c", "source/dol.c", "scripts/build_entropy.py", "scripts/build_tls.py",
-    "source/jitterentropy/LICENSE", "include/dnd_ufbx_impl.h", "scripts/build_fat_overlay.py" })
+    "source/jitterentropy/LICENSE", "include/dnd_ufbx_impl.h", "scripts/build_fat_overlay.py",
+    "source/rel.c", "source/rel_gamecube.c", "scripts/dnd_rel.py", "rel/modules.json" })
     if (File.Exists(Path.Combine(normalBundle, unused))) throw new Exception($"Unexpected HelloGameCube dependency: {unused}");
 if (!normalMake.Contains("LIBS := -logc -lm") || !normalMake.Contains("-DDND_SELECTIVE_RUNTIME") ||
     normalMake.Contains("FAT_OVERLAY") || normalMake.Contains("-DDND_FEATURE_NETWORK"))
     throw new Exception("Offline HelloGameCube should only need platform and math libraries.");
+
+// Each module body must leave the DOL, including helpers unique to one export.
+// The host keeps the sole definition of shared methods and managed state.
+var relProject = Path.Combine(root, "tests/RelModuleSmoke");
+var relDll = Path.Combine(relProject, "bin/Release/net8.0/RelModuleSmoke.dll");
+var relBundle = Path.Combine(tempDirectory, "rel-bundle");
+Run("dotnet", $"build \"{relProject}\" -c Release");
+Run("dotnet", $"run --project \"{compiler}\" -- --bundle \"{relDll}\" \"{relBundle}\"");
+var resident = File.ReadAllText(Path.Combine(relBundle, "source/generated_program.c"));
+var titleBody = File.ReadAllText(Path.Combine(relBundle, "rel/title.c"));
+var otherBody = File.ReadAllText(Path.Combine(relBundle, "rel/other.c"));
+bool Defines(string unit, string method) => unit.Split('\n').Any(line =>
+    line.StartsWith("intptr_t dnd_value_RelModuleSmoke_" + method + "_", StringComparison.Ordinal) &&
+    line.EndsWith(") {", StringComparison.Ordinal));
+if (!Defines(titleBody, "Title_Transform") || !Defines(titleBody, "Title_Run") ||
+    !Defines(otherBody, "Other_Double") || !Defines(resident, "Program_Shared") ||
+    Defines(resident, "Title_Transform") || Defines(resident, "Title_Run") || Defines(resident, "Other_Double") ||
+    Defines(titleBody, "Program_Shared") || !resident.Contains("dnd_rel_active_export(\"title\", 1)") ||
+    !File.ReadAllText(Path.Combine(relBundle, "rel/program.h")).Contains("extern DndManagedHeap *dnd_value_heap;"))
+    throw new Exception("GameCube REL partition or resident call gate is incorrect.");
+RunFailure("dotnet", $"run --project \"{compiler}\" -- --aot \"{relDll}\" \"{temp}\"");
 
 // Exercise native-only dependencies, including the FAT archive rebuild rules.
 var storageBundle = Path.Combine(tempDirectory, "storage-bundle");

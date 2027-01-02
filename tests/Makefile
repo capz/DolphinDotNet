@@ -7,7 +7,16 @@ endif
 
 CFLAGS ?= -std=c11 -Wall -Wextra -Werror -I../include
 
-.PHONY: test clean
+.PHONY: test clean rel-check
+test: rel-check
+rel-check: build/rel_test
+	./build/rel_test
+	python3 test_rel_packer.py
+
+build/rel_test: rel_test.c ../source/rel.c ../include/dnd_rel.h ../source/verified_copy.c ../source/managed_runtime.c ../source/stw.c ../source/gc_stw.c
+	@mkdir -p build
+	$(CC) $(CFLAGS) -pthread -DDND_FEATURE_REL $(filter %.c,$^) -o $@
+
 test: card_blocks_test launch_context_test
 test: native_main_failure_test native_main_minimal_test native_main_handoff_test audio_pcm_test card_only_test
 
@@ -229,6 +238,7 @@ texture_reuse_test: texture_reuse_test.c ../source/draw_resources.c
 	$(CC) $(CFLAGS) -ffunction-sections -fdata-sections $^ $(CRC_DEAD_STRIP) -lm -o $@
 
 clean:
+	rm -f build/rel_test
 	rm -f native_main_failure_test native_main_minimal_test native_main_handoff_test audio_pcm_test card_only_test
 	rm -f card_blocks_test
 	rm -f raw_move_codec_test

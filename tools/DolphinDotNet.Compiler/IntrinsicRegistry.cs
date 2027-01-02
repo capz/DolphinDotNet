@@ -113,6 +113,7 @@ internal static class IntrinsicRegistry
             ("Dolphin.Diagnostics.NativeAssetCompatibility",_)=>IntrinsicKind.NativeStorage,
             ("Dolphin.Memory.NativeAram",_)=>IntrinsicKind.NativeStorage,
             ("Dolphin.IO.NativeDol",_)=>IntrinsicKind.NativeStorage,
+            ("Dolphin.Modules.NativeModule",_)=>IntrinsicKind.NativeStorage,
             ("Dolphin.Storage.NativeStorage",_)=>IntrinsicKind.NativeStorage,
             ("Dolphin.Network.NativeNetwork",_)=>IntrinsicKind.NativeStorage,
             ("Dolphin.Security.NativeEntropy",_)=>IntrinsicKind.NativeStorage,

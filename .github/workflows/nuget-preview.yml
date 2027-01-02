@@ -15,6 +15,11 @@ on:
       - 'eng/**'
       - 'Directory.Build.props'
       - 'tests/sdk_consumer.py'
+      - 'tests/rel_module_generator.py'
+      - 'tests/fixtures/RelModuleGenerator/**'
+      - 'tests/RelModuleSmoke/**'
+      - 'tests/rel_test.c'
+      - 'tests/test_rel_packer.py'
       - 'tests/test_release_version.py'
       - '.github/workflows/nuget-preview.yml'
   workflow_dispatch:
@@ -46,6 +51,8 @@ jobs:
           version=$(python3 eng/release_version.py)
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - run: python3 eng/pack.py --include-tools --version '${{ steps.version.outputs.version }}'
+      - run: make -C tests rel-check
+      - run: python3 tests/rel_module_generator.py --feed out/packages
       - run: dotnet run --project tests/CardRecordStoreTests -c Release
       - run: dotnet build tests/CardRecordStoreSmoke -c Release
       - run: dotnet run --project tools/DolphinDotNet.Compiler -c Release -- --bundle tests/CardRecordStoreSmoke/bin/Release/net8.0/CardRecordStoreSmoke.dll out/card-record-smoke

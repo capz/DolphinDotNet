@@ -261,6 +261,7 @@ internal static class Driver
             Directory.CreateDirectory(Path.GetDirectoryName(report)!);
             File.Copy(Path.Combine(native!, "Game.dnd-report.txt"), report, true);
             Console.WriteLine("Native build report: " + report);
+            PublishModules(native!, dol!, elf!);
             foreach (var pair in new[] { ("Game.dol", dol!), ("Game.elf", elf!) })
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(pair.Item2)!);
@@ -309,6 +310,46 @@ internal static class Driver
             }
         }
         lines.Insert(end, key + " = " + value);
+    }
+
+    // A module belongs to one exact DOL. Only replace files we generated for
+    // this output, and publish the executable last so a failed copy cannot boot.
+    static void PublishModules(string native, string dol, string elf)
+    {
+        static HashSet<string> ReadList(string file)
+        {
+            var names = new HashSet<string>(StringComparer.Ordinal);
+            if (!File.Exists(file)) return names;
+            foreach (var name in File.ReadLines(file))
+            {
+                if (name.Length == 0 || name.Any(c => !char.IsAsciiLetterLower(c) &&
+                    !char.IsAsciiDigit(c) && c != '-' && c != '_') || !names.Add(name))
+                    throw new InvalidDataException($"Invalid REL file list in {file}.");
+            }
+            return names;
+        }
+
+        var index = Path.ChangeExtension(elf, ".dnd-rel-files");
+        var previous = ReadList(index);
+        var next = ReadList(Path.Combine(native, ".dnd-rel-files"));
+        if (next.Count == 0 && previous.Count == 0) return;
+        var folder = Path.Combine(Path.GetDirectoryName(dol)!, "modules");
+        if (next.Count != 0) Directory.CreateDirectory(folder);
+        foreach (var name in next)
+        {
+            var destination = Path.Combine(folder, name + ".rel");
+            if (!previous.Contains(name) && File.Exists(destination))
+                throw new IOException($"Refusing to overwrite an unrelated file at {destination}.");
+            if (!File.Exists(Path.Combine(native, "modules", name + ".rel")))
+                throw new FileNotFoundException($"Missing generated REL module {name}.");
+        }
+        // Record ownership before copying so an interrupted publish can be retried.
+        File.WriteAllLines(index, previous.Union(next).Order(StringComparer.Ordinal));
+        foreach (var name in next)
+            File.Copy(Path.Combine(native, "modules", name + ".rel"), Path.Combine(folder, name + ".rel"), true);
+        foreach (var name in previous.Except(next)) File.Delete(Path.Combine(folder, name + ".rel"));
+        if (next.Count == 0) File.Delete(index);
+        else File.WriteAllLines(index, next.Order(StringComparer.Ordinal));
     }
 
     static bool Within(string directory, string path) => Path.GetFullPath(path).StartsWith(

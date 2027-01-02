@@ -102,6 +102,7 @@ for network I/O.
 | Memory | Store cold binary data in [ARAM](docs/aram-runtime.md), move [eligible model packages](docs/model-aram-residency.md) out of main memory and inspect [runtime performance counters](docs/debug-overlay.md). |
 | Networking | Use [IPv4 TCP/UDP, DNS, HTTP/1.1 and bounded JSON parsing](docs/network-runtime.md). Selected `System.Net.Http.HttpClient` overloads support streaming and [HTTPS over TLS 1.2](docs/https.md). |
 | Storage and saves | Discover and mount [disc, SD and optical drive emulator storage](docs/storage-runtime.md), manage [memory cards](docs/memory-card-manager.md) and update [named save records](docs/card-record-store.md) independently. |
+| Relocatable code | [Load a GameCube REL](docs/gamecube-rel-modules.md) through a typed C# owner, inspect code and BSS sizes, and release the module before the next screen. |
 | Launch and packaging | Locate [content relative to the launched executable](docs/launch-context.md), [launch another DOL](docs/dol-launching.md) with arguments, or use the [GameCube apploader](docs/gamecube-apploader.md) when packing a disc. |
 
 **Before using HTTPS**, start the [network runtime](docs/network-runtime.md)
