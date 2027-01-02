@@ -157,6 +157,7 @@ internal static class NativeStorageBindings
         ["MeshColorView"]=("dnd_mesh_color_view","ia",false),
         ["MeshColorUpdate"]=("dnd_mesh_color_update","ia",false),
         ["MeshDrawPasses"]=("dnd_mesh_draw_passes","iaaaiiiiifi",false),
+        ["MeshPrepareInstances"]=("dnd_mesh_prepare_instances","iii",false),
         ["MeshPreparePasses"]=("dnd_mesh_prepare_passes","i",false),
         ["MeshCreateColor"]= ("dnd_mesh_create","aaii",false),
         ["MeshUpdateColor"]=("dnd_mesh_update","iaiii",false),

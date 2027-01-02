@@ -58,3 +58,31 @@ owner disposal, exact command bytes/padding and whole-block rejection),
 and native VideoMode DOL comparisons in the Samples repository. The integration
 runs use the source SDK; no published package is overwritten. Cloud Dolphin
 measurements establish comparative guest CPU cost, not physical console speed.
+
+## Repeated props on GameCube
+
+Call `mesh.PrepareInstances(textureSets, commandBudgetBytes)` once between
+frames, then submit consecutive references to that mesh with independent
+transforms through `Renderer.DrawMeshes`. Use 0 for an untextured material,
+1 for a primary texture, or 2 when the secondary texture is bound. The
+return value is the largest prepared group size.
+
+* **0** leaves the ordinary indexed path available. This includes a budget
+  below the single-list cost, a color view, or geometry owned by MeshPasses.
+* **1** replays one immutable GX display list for each transform.
+* **10** also prepares a list with ten sets of indices and a matrix index
+  per corner. Full groups use all ten position matrices. Remaining copies
+  use the single list. Mixed cull directions break up groups.
+
+The mesh owns the commands through deferred GPU retirement. NativeBytes
+includes both 32-byte-aligned lists. For N triangle corners and A indexed
+attributes (position, optional varying color and each UV set), the two costs
+are roundUp32(3 + 2AN) and roundUp32(3 + 10N(2A + 1)). A 100-triangle
+textured prop with varying colors uses 1,824 bytes for singles or 22,848
+bytes for both. Thirty compatible copies use three GX primitives and still
+render 3,000 triangles. There are no frame-time command allocations.
+
+Use one layout per mesh. DynamicMesh updates can change vertex values while
+keeping topology fixed. A changed color layout or texture count, non-white
+tint on varying colors, blending, disabled depth, generated UVs or lighting
+falls back to the normal path. Ordered mesh passes need their own mesh.

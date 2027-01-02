@@ -4,6 +4,8 @@ static class Program
 {
  static int Main(){
   var v=new VertexPositionColorTexture[]{new(new Vector3(0,0,0),Color32.White,new Vector2(0,0)),new(new Vector3(1,0,0),Color32.White,new Vector2(1,0)),new(new Vector3(0,1,0),Color32.White,new Vector2(0,1))};
+  using var prop=Mesh.Create(v);
+  if(prop.PrepareInstances(1,256)!=10)return 5;
   using var mesh=DynamicMesh.Create(v);
   var colors=new Color32[]{new(255,0,0,255),new(0,255,0,255),new(0,0,255,255)};
   using var view=new MeshColorView(mesh,colors);if(view.NativeBytes!=12)return 1;

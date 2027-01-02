@@ -23,6 +23,15 @@ bool dnd_draw_backend_mesh_color_stream(const DndDrawVertex*,const uint16_t*,int
 int dnd_mesh_color_view(int token,DndArray *colors);
 int dnd_mesh_color_update(int token,DndArray *colors);
 int dnd_mesh_prepare_passes(int token);
+int dnd_mesh_prepare_instances(int token,int texture_sets,int budget);
+enum { DND_MATRIX_SLOTS=10 };
+typedef struct {
+    const unsigned char *commands;
+    int bytes,copies;
+    DndArray *const *worlds;
+} DndMeshReplay;
+bool dnd_draw_backend_instances(const DndDrawVertex*,const uint16_t*,int,uint32_t,bool,
+                                const DndDrawTexture*,const DndDrawMaterial*,const DndMeshReplay*);
 int dnd_mesh_draw_passes(int token,DndArray *world,DndArray *colors,DndArray *uv,int passes,int tex,int secondary,uint32_t color,int flags,float cutoff,int effect);
 bool dnd_draw_backend_mesh_passes(const DndDrawVertex*,uint32_t,const DndDrawTexture*,const DndDrawMaterial*,const float*,const unsigned char*,int,int,const unsigned char*,const float*,int);
 void dnd_draw_backend_mesh_changed(void);
